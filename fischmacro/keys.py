@@ -1,5 +1,5 @@
 """Key names used by the app, mapped to Windows virtual-key codes."""
-VK = {f"F{i}": 0x6F + i for i in range(1, 13)}
+VK = {f"F{i}": 0x6F + i for i in range(1, 25)}          # F13 and up exist only on devices like a Stream Deck
 VK |= {c: ord(c) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}
 VK |= {"Enter": 0x0D, "Insert": 0x2D, "Delete": 0x2E, "Home": 0x24, "End": 0x23,
        "PageUp": 0x21, "PageDown": 0x22, "Pause": 0x13, "Backslash": 0xDC, "Backquote": 0xC0}

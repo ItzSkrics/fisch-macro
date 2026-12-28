@@ -1,5 +1,5 @@
 """Oppressor Mode: the rod throws projectiles at the reel bar that must be parried."""
-from ..parry import SpotTracker, find_spot
+from ..parry import SpotTracker, Usual, find_spot
 from ..schema import ColorDef, Setting as S, rgb
 from .base import COLOURS, FishingMode, Reeler, fishing_settings
 
@@ -7,14 +7,17 @@ from .base import COLOURS, FishingMode, Reeler, fishing_settings
 class OppressorReeler(Reeler):
     def __init__(self, mode, settings):
         super().__init__(mode, settings)
-        self.spots = SpotTracker()
+        self.spots, self.usual = SpotTracker(), Usual()
         self.spot = None
         self.ended = None
 
     def read(self, image, now):
         s = self.settings()
+        if self.look is not None:
+            self.look.ignore = (self.spots.x, 0.022) if self.spots.active else None
         reel = super().read(image, now)
-        self.spot = find_spot(image, reel, rgb(s["spot"]), rgb(s["glow"]), s["tolerance"], self.look)
+        self.spot = find_spot(image, reel, rgb(s["spot"]), rgb(s["glow"]), s["tolerance"], self.look,
+                              self.usual if self.look is not None and not self.look.plain and not s["spot"] else None, self.spots.x)
         self.ended = self.spots.update(self.spot, now, bool(s["glow"]), s["glow_rise"] / 100) or self.ended
         return reel
 

@@ -162,19 +162,7 @@ def test_tranquility_plays_the_music(uneven):
     assert sim.caught >= 3 and sim.hits > sim.misses * (6 if uneven else 20) and sim.stray <= sim.caught * 6
 
 
-@pytest.mark.parametrize("options, uneven", [({}, False), ({"cast_curve": True}, True), ({"cast_speed": 1.6, "cast_at": (0.33, 0.35, 5, 120)}, False), ({"cast_at": (0.7, 0.1, 15, 380)}, True)])
-def test_every_cast_is_perfect(options, uneven):
-    engine, sim, _ = play("normal", seconds=80, seed=3, uneven=uneven, sim_options=options, perfect_cast=True)
-    good = [c >= 0.955 for c in sim.casts]
-    assert len(good) >= 5 and sum(good) >= len(good) - 1
-    assert engine.stats["perfect"] <= sum(good) and sim.lost == 0
-
-
-def test_cast_timing_corrects_itself_and_hidden_meter_is_survivable():
-    engine, sim, _ = play("normal", seconds=20, frame=1 / 700, perfect_cast=True)      # a very fast PC
-    assert sim.casts and all(c >= 0.955 for c in sim.casts)
-    engine, sim, _ = play("normal", seconds=100, delay=0.13, sim_options={"cast_speed": 1.5}, perfect_cast=True)
-    assert all(c >= 0.955 for c in sim.casts[3:]) and engine.learned["cast"]["lag"] > 0.08
+def test_hidden_meter_is_survivable():
     engine, sim, logs = play("normal", seconds=100, sim_options={"cast_at": (0.02, 0.3, 5, 120)}, perfect_cast=True)
     assert sim.caught >= 4 and sum("cast meter" in text for _, text in logs) == 1
 

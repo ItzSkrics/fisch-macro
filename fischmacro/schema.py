@@ -41,6 +41,11 @@ class Setting:
             if value not in [o[0] for o in self.options]:
                 raise InvalidValue(f"{self.label}: that option doesn't exist.")
             return value
+        if self.type == "skin":
+            from .wardrobe import valid
+            if not valid(value):
+                raise InvalidValue("That skin doesn't exist.")
+            return value
         if self.type == "key":
             from .keys import VK
             if value not in VK:

@@ -1,9 +1,11 @@
 """Runs a mode on its own thread and owns its status, counters and log."""
+import secrets
 import threading
 import time
 import traceback
 
 from .fishing import Interrupted, MacroError, fish_forever
+from .wardrobe import MOST_SKINS, READERS, how_read, look_of, same_skin
 
 
 class _Stop(Exception):
@@ -161,6 +163,17 @@ class Context:
         """Goes to the log file only."""
         self.engine.trace(text)
 
+    prefer = ()                    # which way of reading a reel to try first
+
+    def wear(self, mode):
+        """The skin chosen for this mode: (readers to try first, function giving its saved look for the current track or None)."""
+        skin = self.settings().get("skin", "auto")
+        self.prefer = READERS.get(skin, ())
+        kept = self.memory.skin(skin)
+        if kept:
+            self.prefer = (kept[1],)
+        return self.prefer, lambda: look_of(kept, self) if kept else None
+
     def log(self, level, text):
         self.engine.log(level, text)
 
@@ -169,13 +182,25 @@ class Memory:
     """Remembers what was learned. The app replaces this with one that saves to disk."""
 
     def __init__(self):
-        self.data = {}
+        self.data, self.skins = {}, []
 
     def learned(self, key):
         return self.data.get(key, {})
 
     def learn(self, key, values):
         self.data[key] = {**self.data.get(key, {}), **values}
+
+    def skin(self, name):
+        """(picture of the track, reader) of a skin that was kept, or None."""
+        return next(((s["strip"], s["how"]) for s in self.skins if s["id"] == name), None)
+
+    def keep_skin(self, strip, look):
+        """Keeps a look it hasn't seen before, so it can be chosen later. Returns its entry, or None."""
+        how = how_read(look)
+        if how is None or len(self.skins) >= MOST_SKINS or any(same_skin(strip, s["strip"]) for s in self.skins):
+            return None
+        self.skins.append({"id": f"own_{secrets.token_hex(4)}", "name": f"My skin {len(self.skins) + 1}", "how": how, "strip": strip.copy()})
+        return self.skins[-1]
 
     def forget(self, key, names):
         self.data[key] = {k: v for k, v in self.data.get(key, {}).items() if k not in names}

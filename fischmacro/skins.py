@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .plates import learn_plate
 from .shapes import learn_shape
 from .vision import Reel, runs
 
@@ -323,8 +324,8 @@ def _hex(c):
 class Watch:
     """Keeps the latest few pictures of the track and learns the look as soon as they show a locked start."""
 
-    def __init__(self):
-        self.strips, self.last = [], -9.0
+    def __init__(self, prefer=()):
+        self.strips, self.last, self.prefer = [], -9.0, prefer
 
     def add(self, strip, now):
         if self.strips and strip.shape != self.strips[0].shape:
@@ -333,7 +334,7 @@ class Watch:
             return None
         self.last = now
         self.strips = [*self.strips[-2:], strip.copy()]
-        return learn_look(self.strips) if len(self.strips) == 3 else None
+        return learn_look(self.strips, self.prefer) if len(self.strips) == 3 else None
 
 
 def _mirror_edges(column):
@@ -353,8 +354,14 @@ def _mirror_edges(column):
     return best
 
 
-def learn_look(strips):
-    """The look of a reel in its locked start, plain or decorated. None when these pictures don't show one."""
+def learn_look(strips, prefer=()):
+    """The look of a reel in its locked start, plain or decorated. None when these pictures don't show one.
+    prefer: readers to try first, for a skin that was chosen by hand."""
+    readers = {"shape": learn_shape, "colours": learn_colours, "pattern": learn_pattern, "plate": learn_plate}
+    for name in prefer:
+        look = readers[name](strips)
+        if look is not None:
+            return look
     shape = learn_shape(strips)
     if shape is not None:
         return shape
@@ -362,8 +369,13 @@ def learn_look(strips):
     if look is not None and look.plain:
         return look
     pattern = learn_pattern(strips)
+    if pattern is not None and pattern.covered.mean() > 0.02:
+        return pattern                     # fangs and flowers lie on it, and those move by themselves
+    plate = learn_plate(strips)            # the whole bar as a picture: the surest one, if the bar has any picture to it
+    if plate is not None:
+        return plate
     # Colours alone read every simple skin best. With decorations lying on the track they get confused.
-    return pattern if pattern is not None and (look is None or pattern.covered.mean() > 0.02) else look
+    return look if look is not None else pattern
 
 
 def learn_colours(strips):

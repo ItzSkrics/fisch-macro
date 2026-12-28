@@ -173,6 +173,12 @@ def reel_from_progress(img, area=SEARCH):
     return Layout([round(v, 5) for v in (area[0] + (centre - long / 2) * sx, area[1] + (y - high * 0.36) * sy, area[0] + (centre + long / 2) * sx, area[1] + (y + high * 0.36) * sy)], None, None)
 
 
+def usual_place(aspect):
+    """Where Fisch always puts the track: the same share of the window on every screen measured so far."""
+    high = 0.4042 * aspect / TRACK_PER_BAR
+    return Layout([0.2979, round(0.8590 - high * 0.36, 5), 0.7021, round(0.8590 + high * 0.36, 5)], None, None)
+
+
 # --- progress bar -----------------------------------------------------------------------
 def progress_area(reel, aspect):
     """Where the catch progress bar is, worked out from the track. aspect: window width / height."""
@@ -188,7 +194,7 @@ def read_progress(strip):
     if not strip.size:
         return None
     # Only the middle rows: at night the scenery above and below looks like an empty bar.
-    high = strip.shape[0]
+    high, everything = strip.shape[0], strip
     strip = strip[round(high * 0.3):max(round(high * 0.3) + 1, round(high * 0.7))]
     white, dark = strip.min(axis=2) >= 200, _dark(strip)
     values = []
@@ -198,7 +204,31 @@ def read_progress(strip):
             values.append(0.0)
         elif spans[0][0] <= 3 and not white[row, spans[0][1]:].any() if spans[0][1] < white.shape[1] else spans[0][0] <= 3:
             values.append(spans[0][1] / white.shape[1])
-    return max(values) if values else _coloured_progress(strip)
+    if values and max(values) > 0:
+        return max(values)
+    coloured = _coloured_progress(strip)               # no white in it: empty, or filled with a dark colour
+    if coloured is None:
+        coloured = _thin_progress(everything)
+    return coloured if coloured is not None else 0.0 if values else None
+
+
+def _thin_progress(strip):
+    """Some skins have a thinner one that lies a little higher: a few rows, lit up to one point and black after it."""
+    top = strip.max(axis=2).astype(np.int16)
+    n = top.shape[1]
+    found = []
+    for row in top:
+        lit = row >= 85
+        spans = runs(lit, max(2, n // 100))
+        if not spans or spans[0][0] > max(4, n * 0.02):
+            continue
+        end = spans[0][1]
+        rest = row[end + max(2, n // 100):]
+        if end >= 3 and (len(rest) < 4 or (np.median(rest) <= 45 and (rest < 60).mean() > 0.95)):
+            found.append(end / n)
+    if len(found) < 2 or np.ptp(found) > 0.05:
+        return None
+    return float(np.median(found))
 
 
 def _coloured_progress(strip):
@@ -217,6 +247,7 @@ def _coloured_progress(strip):
     at = int(np.flatnonzero(drop >= max(45, drop.max() * 0.6))[-1])            # the last clear step: a stripe has one too
     at = at + int(drop[at - min(at, 2 * k):at + 1].argmax()) - min(at, 2 * k) + k
     left, right = line[2:max(4, at - 2)], line[at + 2:]
-    if np.median(left.max(axis=1)) < 150 or (len(right) and np.median(right.max(axis=1)) > np.median(left.max(axis=1)) - 40):
+    lit, rest = np.median(left.max(axis=1)), np.median(right.max(axis=1)) if len(right) else 0
+    if lit < (150 if rest > 45 else 85) or (len(right) and np.median(right.max(axis=1)) > np.median(left.max(axis=1)) - 40):
         return None
     return at / n if (np.abs(np.diff(left, axis=0)).max(axis=1) < 14).mean() > 0.85 else None

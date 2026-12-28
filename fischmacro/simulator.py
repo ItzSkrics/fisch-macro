@@ -42,13 +42,14 @@ class Simulator:
 
     def __init__(self, clock, aria=False, seed=None, delay=0.05, bites=True, lockout=1.0, parry=False,
                  harpoons=False, metronome=False, width=0.30, swing=None, song="resistant", push=None, fall=None, scenery=None, skin=None,
-                 cast_speed=0.9, cast_curve=False, cast_at=(0.60, 0.24, 8, 190), items=False, rocks=False, ability=False, clicks=False, holds=0, lanes=False, prompt="round", messages=True, measured=False, calm=0.9,
-                 note_speed=0.6, note_gap=None, item_speed=0.35, item_gap=(0.8, 1.6), drift=0.0, item_colours=2, note_miss=0.05):
+                 cast_speed=2.44, cast_curve=False, cast_at=(0.60, 0.24, 8, 190), items=False, rocks=False, ability=False, clicks=False, holds=0, lanes=False, prompt="round", messages=True, measured=False, calm=0.9,
+                 note_speed=0.6, note_gap=None, item_speed=0.35, item_gap=(0.8, 1.6), drift=0.0, item_colours=2, note_miss=0.05, judge=False, judge_speed=0.176):
         self.lock = threading.RLock()
         self.items_on, self.rocks, self.ability, self.clicks, self.hold_need = items, rocks, ability, clicks, holds
         self.items, self.next_item, self.boost_at, self.uses, self.held_since = [], 0.0, -9.0, 0, None
         self.possible, self.got = 0, 0               # targets the bar could have reached from where it was, and how many of those it hit
         self.note_miss = note_miss
+        self.judge, self.judge_speed, self.knife, self.next_knife, self.edge = judge, judge_speed, None, 0.0, 0
         self.item_colours = 1 if rocks else item_colours
         self.lanes, self.missed_at = lanes, -9.0
         self.note_speed, self.note_gap = note_speed, note_gap      # window heights per second, as measured on video; seconds between notes
@@ -123,6 +124,9 @@ class Simulator:
         self._advance()
         if self.state == "reel" and self.ability and self.t - self.boost_at >= 10:
             self.boost_at, self.uses = self.t, self.uses + 1
+        if self.state == "reel" and self.judge:
+            self.queue.append((self.clock.now() + self.delay, "right"))        # takes as long as any other click
+            return
         if self.state != "reel" or not self.spot:
             return
         x, lands, second = self.spot
@@ -132,6 +136,25 @@ class Simulator:
             self.spot = None if second else (self.rng.uniform(0.08, 0.92), self.t + 1.3, True)
         else:
             self.stray += 1
+
+    def knife_at(self):
+        """Where the line is, in window widths. It comes from either end, at a steady speed."""
+        side, since = self.knife[0], self.t - self.knife[1]
+        return 0.5 + side * (0.125 - self.judge_speed * max(0.0, since - 0.07))
+
+    def _judge(self):
+        """Black Fairy: the middle of the knife pays 55% and stuns the fish, anywhere else 10%."""
+        if not self.knife or self.knife[2]:
+            self.stray += 1
+            return
+        if abs(self.knife_at() - 0.5) <= 0.0135:
+            self.hits += 1
+            self.progress += 0.55
+            self.stunned_fish = self.t + 4
+        else:
+            self.misses += 1
+            self.progress += 0.10
+        self.knife[2] = self.t
 
     def parry_buttons(self):
         return [False, False]
@@ -374,6 +397,8 @@ class Simulator:
                 self._physics(step)
 
     def _button(self, down):
+        if down == "right":
+            return self._judge() if self.state == "reel" else None
         if self.clicks and self.state == "reel" and down != self.down and self.unlocked:
             on = abs(self.fish - self.pos) <= self.width / 2
             self.hits += on
@@ -398,27 +423,36 @@ class Simulator:
                 self.state, self.cancelled, self.recasts = "idle", True, self.recasts + 1
         elif self.down and not down and self.state == "idle" and not self.cancelled and self.t - self.pressed_at > 0.09 and self.t >= self.free_at:
             self.casts.append(self.cast_level())
-            self.cast_shown = (self.casts[-1], self.t + 0.08)
+            self.cast_shown = (self.casts[-1], self.t + 0.27)
             self.state, self.ready, self.shakes = "wait", self.t + 0.5, 3
         self.down = down
 
     def cast_level(self):
-        """Goes up and down for as long as the mouse is held."""
-        p = (self.t - self.pressed_at) * self.cast_speed % 2
+        """Goes up and down for as long as the mouse is held, one step per picture of the game."""
+        p = (int(self.t * 60) / 60 - self.pressed_at) * self.cast_speed % 2
+        p = max(0.0, p)
         p = 2 - p if p > 1 else p
         return 0.5 - 0.5 * math.cos(math.pi * p) if self.cast_curve else p
 
     def _draw_cast(self, img):
+        """Measured on video. After letting go it stops, jumps up in size, turns pink and shrinks away."""
         holding = self.down and self.state == "idle" and not self.cancelled and self.t >= self.free_at
         if not holding and not (self.cast_shown and self.t < self.cast_shown[1]):
             return
-        full = self.cast_level() if holding else self.cast_shown[0]
-        x, y, w, h = self.cast_at[0] * self.W, self.cast_at[1] * self.H, *self.cast_at[2:]
+        full, size, white, dark = self.cast_level() if holding else self.cast_shown[0], 1.0, (246, 246, 244), 0.45
+        if not holding:
+            since = self.t - self.cast_shown[1] + 0.27
+            size = 1.42 * max(0.0, 1 - (since / 0.27) ** 4)
+            white, dark = (255, 214, 209), 0.6
+        w, h = self.cast_at[2] * size, self.cast_at[3] * size
+        if w < 1.5:
+            return
+        x, y = self.cast_at[0] * self.W + self.cast_at[2] / 2 - w / 2, self.cast_at[1] * self.H + self.cast_at[3] / 2 - h / 2
         ox, oy = self.origin
         a, b, c, d = (max(0, int(round(v))) for v in (x - ox, x + w - ox, y - oy, y + h - oy))
-        img[c:d, a:b] = (img[c:d, a:b] * 0.45).astype(np.uint8)
-        self._rect(img, x, y + h * (1 - full), x + w, y + h, (246, 246, 244))
-        green = max(0, int(round(y + h * 0.045 - oy)))
+        img[c:d, a:b] = (img[c:d, a:b] * dark).astype(np.uint8)
+        self._rect(img, x, y + h * (1 - full), x + w, y + h, white)
+        green = max(0, int(round(y + h * 0.032 - oy)))
         img[c:green, a:b] = (img[c:green, a:b] * 0.3 + np.array((62, 178, 70)) * 0.7).astype(np.uint8)
 
     def _prompt(self):
@@ -438,6 +472,7 @@ class Simulator:
         self.fish, self.goal, self.swim, self.next_goal = 0.5, 0.5, 0.25, self.t + 0.6
         self.progress, self.notes, self.next_note, self.gap, self.run = 0.3 if self.lanes else 0.06, [], self.t + 0.8, 2.0, 0
         self.spot, self.next_spot, self.stunned = None, self.t + 0.5, 0.0
+        self.knife, self.next_knife, self.stunned_fish = None, self.t + (self.rng.uniform(2.4, 5) if self.judge else 0), 0.0
 
     def _swim(self):
         """As measured: it shoots off and slows down. A new movement every 2 to 5.1 x Resilience seconds, lasting 1.3 to 3.5 x."""
@@ -531,8 +566,17 @@ class Simulator:
                 self.ray_at = self.t + self.swing * self.rng.uniform(2, 4)
             if self.t < self.stunned_fish:
                 goal = self.fish
+        if self.judge:
+            if self.knife and (self.t - self.knife[2] > 0.4 if self.knife[2] else self.knife_at() * self.knife[0] < 0.5 * self.knife[0] - 0.125):
+                self.edge += not self.knife[2]                   # it ran out without a press
+                self.knife, self.next_knife = None, self.t + self.rng.uniform(4.4, 7.4)
+            if not self.knife and self.t >= self.next_knife:
+                self.knife, self.next_knife = [self.rng.choice((-1, 1)), self.t, 0.0], 1e9
+            if self.t < self.stunned_fish:
+                goal = self.fish
+                self.tween = [self.fish, self.fish, self.t, 1.0]
         speed = 1.5 if resonance else self.swim
-        if self.measured and goal is self.goal:
+        if self.measured and goal is self.goal and self.t >= self.stunned_fish:
             self._swim()
         else:
             self.fish += max(-speed * dt, min(speed * dt, goal - self.fish))

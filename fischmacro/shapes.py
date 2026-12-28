@@ -148,6 +148,13 @@ def _settle(img, centre, half, y, high):
     return half, a + (s + e) / 2 if high * 0.6 <= e - s <= high * 1.1 else y
 
 
+def _even(line):
+    """A row of colours without anything narrow that stands out of it."""
+    k = max(3, len(line) // 4) | 1
+    padded = np.pad(line, ((k // 2, k // 2), (0, 0)), mode="edge")
+    return np.float32(np.median(np.lib.stride_tricks.sliding_window_view(padded, k, axis=0), axis=2))
+
+
 def _columns(strip):
     """One colour per column. A mean, because icons on the bar then count in proportion."""
     return strip[::2].mean(axis=0, dtype=np.float32)
@@ -156,6 +163,7 @@ def _columns(strip):
 class Shape:
     """One reel, remembered as a picture of its bar and the colours of its marker from top to bottom."""
     STEP = 3
+    ignore = None                  # (place, half width) of something that lies on it, set by a mode
 
     def __init__(self, bar, fish, thick, width):
         self.bar, self.fish, self.thick, self.width = bar, fish, thick, width        # bar: colours along it, 0 to 1
@@ -180,7 +188,10 @@ class Shape:
         a, w = int(self.last_left * n), max(3, int(self.width * n))
         out = np.zeros(strip.shape[:2], np.uint8)
         a, b = max(0, a), min(n, a + w)
-        off = np.abs(strip[:, a:b].astype(np.float32) - self.picture(self.bar, w)[None, :b - a]).max(axis=2)
+        part = strip[:, a:b].astype(np.float32)
+        off = np.min([np.abs(part - self.picture(p, w)[None, :b - a]).max(axis=2) for p in [self.bar, *self.offs]], axis=0)
+        if (off < 40).mean() < 0.5:                    # it has just changed its colour: compare it with itself
+            off = np.abs(part - _even(np.median(part, axis=0))[None]).max(axis=2)
         out[:, a:b] = np.where(off < 40, 1, 3)
         return out
 
@@ -276,6 +287,8 @@ class Shape:
         for f in {out.fish, self.last_fish if out.fish is None else out.fish}:
             if f is not None:
                 skip[max(0, int((f - self.thick * 1.7) * n)):int((f + self.thick * 1.7) * n) + 2] = True
+        if self.ignore:                    # something a mode knows about lies there
+            skip[max(0, int((self.ignore[0] - self.ignore[1]) * n)):int((self.ignore[0] + self.ignore[1]) * n) + 1] = True
         left, cost = self._fit(line, skip, self.bar)
         if cost > 17:                      # it may have changed its colour because the fish isn't on it
             other = None
@@ -294,6 +307,8 @@ class Shape:
             here = self._by_edges(line, skip, reach + 0.02)
             if here[1] < 24:
                 left, cost = here
+            elif cost > 9:                 # not sure: better none for a moment than a wrong one, the bar's own motion goes on
+                cost = 99.0
         if cost > 24:
             self.missing += 1
             out.fish = out.fish if self.missing < 12 else None
@@ -335,11 +350,12 @@ class Shape:
         if W >= n:
             return 0.0, 99.0
         # One end may be behind the marker; the other one then has to do.
+        step = np.minimum(step, 40)        # clear is clear: a glaring edge of something else isn't better proof
         a, b = step[:n - W], step[W:n]
         ha, hb = hidden[:n - W], hidden[W:n]
-        both = np.where(ha & ~hb, b * 0.8, np.where(hb & ~ha, a * 0.8, np.minimum(a, b)))
+        both = np.where(ha & ~hb, b * 0.65, np.where(hb & ~ha, a * 0.65, np.minimum(a, b)))
         away = np.abs(np.arange(len(both)) / n - self.last_left)
-        both = both - 60 * away
+        both = both - 60 * away - 900 * np.maximum(0, away - 0.02 - 0.02 * self.missing)       # it can't have gone far
         if within is not None:
             both[away > within] = -1
         i = int(both.argmax())
@@ -349,6 +365,10 @@ class Shape:
         self.strange.append(self._cut(line, i, W))
         if len(self.strange) >= 6:
             look, self.strange = np.float32(np.median(self.strange, axis=0)), []
+            even = _even(look)                         # something small that lay on it just then isn't part of its look
+            odd = np.abs(look - even).max(axis=1) > 34
+            odd[:len(look) // 16 + 1] = odd[-(len(look) // 16) - 1:] = False
+            look[odd] = even[odd]
             self.offs = [o for o in self.offs if np.abs(o - look).max(axis=1).mean() > 14][-3:] + [look]
         return float(i), 10.0
 

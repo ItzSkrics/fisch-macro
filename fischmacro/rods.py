@@ -29,7 +29,7 @@ RODS = [
     ("Record Breaker", "normal", "reel", "The record isn't played."),
     ("MiguRod", "normal", "reel", "Slashes aren't dodged or countered."),
     ("D.R.E.D.", "normal", "reel", "Its own part of the reel isn't played."),
-    ("Black Fairy", "normal", "reel", "Soul Judgement isn't aimed at."),
+    ("Black Fairy", "black_fairy", "full", ""),
     ("Ancient Idol Rod", "normal", "reel", "It stays on the fish during Idol's Curse, which costs progress."),
     ("Bellona's Waraxe", "normal", "reel", "Its second minigame isn't played."),
     ("Remembrance", "normal", "reel", "It changes the reel in a way that isn't supported yet."),

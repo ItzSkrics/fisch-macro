@@ -2,7 +2,7 @@
 export function kindOf(m) {
   const has = (k) => m.settings.some((s) => s.key === k);
   return m.id === "normal" ? "plain" : m.music ? "lanes" : m.id === "pinions_aria" ? "notes" : has("parry_button") ? "spot" : has("beat_button") ? "beat"
-    : m.id === "halibut_harpoon" ? "marks" : m.id === "meteoric" ? "dodge" : has("press_every") ? "burst" : has("hold_time") ? "charge" : has("reach") ? "items" : "clicks";
+    : m.id === "black_fairy" ? "knife" : m.id === "halibut_harpoon" ? "marks" : m.id === "meteoric" ? "dodge" : has("press_every") ? "burst" : has("hold_time") ? "charge" : has("reach") ? "items" : "clicks";
 }
 
 const note = (x, y, c = "") => `<g class="fall ${c}" transform="translate(${x} ${y})"><g><ellipse cx="0" cy="0" rx="6" ry="4.5" transform="rotate(-20)"/><path d="M5 -1V-17" class="ln"/></g></g>`;
@@ -13,6 +13,7 @@ const EXTRA = {
   marks: [78, 104, 131, 190].map((x, i) => `<g class="${i < 3 ? "" : "dim"}"><rect x="${x - 2}" y="36" width="4" height="16" rx="2"/><circle cx="${x}" cy="58" r="2.4"/></g>`).join(""),
   beat: `<path class="arc" d="M66 40Q120 74 174 40"/><path class="arc on" d="M68 41.500Q78 47.500 88 51M108 56Q120 58 132 56M152 51Q162 47.500 172 41.500"/><g class="swing"><path class="ln" d="M120 4V50"/><circle cx="120" cy="52" r="5.500"/></g>`,
   lanes: "",
+  knife: `<path class="tray" d="M58 48Q70 30 92 30H158V48Z"/><path class="tray" d="M158 32h32v9h-20v6h-12z"/><circle class="ring" cx="120" cy="39" r="5"/><g class="slide"><path class="ln" d="M78 24V54"/></g>`,
   items: `<g class="fall"><g><rect x="92" y="20" width="13" height="13" rx="4"/></g></g><g class="fall b"><g><rect x="132" y="34" width="13" height="13" rx="4"/></g></g><g class="fall c"><g><rect x="112" y="6" width="13" height="13" rx="4"/></g></g>`,
   dodge: `<g class="fall"><g><path d="M184 22l9 3 5 8-3 9-10 3-8-6-1-9z"/></g></g><path class="ln dash" d="M187 52V68"/>`,
   burst: `<path class="bolt" d="M126 16l-17 23h12l-4 17 18-24h-13z"/>`,
@@ -20,7 +21,7 @@ const EXTRA = {
   clicks: `<circle class="ring" cx="120" cy="40" r="8"/><circle class="ring b" cx="120" cy="40" r="8"/><circle cx="120" cy="40" r="5"/>`,
 };
 
-export const LABEL = { plain: "", notes: "Falling notes", spot: "Projectiles to parry", marks: "Incoming harpoons", beat: "A metronome to click to", lanes: "Four music lanes", items: "Things to catch", dodge: "Rocks to dodge", burst: "An ability to fire", charge: "Holds to charge", clicks: "Fast clicking" };
+export const LABEL = { plain: "", notes: "Falling notes", spot: "Projectiles to parry", marks: "Incoming harpoons", beat: "A metronome to click to", lanes: "Four music lanes", knife: "A knife to time", items: "Things to catch", dodge: "Rocks to dodge", burst: "An ability to fire", charge: "Holds to charge", clicks: "Fast clicking" };
 
 export function diagram(kind) {
   const base = kind === "lanes"

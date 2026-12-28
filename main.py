@@ -29,8 +29,9 @@ def wants_updates():
 
 def main():
     if sys.platform == "win32":
-        from fischmacro.windows import set_dpi_aware
+        from fischmacro.windows import exact_clock, set_dpi_aware
         set_dpi_aware()
+        exact_clock()
     from fischmacro import APP_NAME, VERSION, update
     updated, note = "--updated" in sys.argv, None
     if not updated and "--no-update" not in sys.argv and wants_updates():

@@ -9,16 +9,21 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
+
 from . import autotune
 from .engine import Memory
 from .keys import HOTKEY_BLOCKED, VK
 from .locate import Layout
 from .schema import InvalidValue, Setting as S
 from .targets import Tracker
+from .wardrobe import KNOWN, MOST_SKINS, OWN, how_read, same_skin
 
 APP_SETTINGS = [
     S("perfect_cast", "Always perfect cast", "Watches the cast meter next to your character and lets go when the white bar is in the green. Replaces Cast hold time in every mode.",
       "toggle", False, "Casting"),
+    S("stream_deck", "Stream Deck keys", "Listens to F13, F14 and F15 as start, pause and stop. No keyboard has these keys, so nothing else presses them.",
+      "toggle", True, "Stream Deck"),
     S("auto_update", "Update by itself", "Gets the newest version from GitHub every time you start the app.",
       "toggle", True, "Updates"),
     S("focus_roblox", "Switch to Roblox on start", "Brings the game to the front when you press Start. If Windows refuses, click into Roblox yourself.",
@@ -46,6 +51,9 @@ KEYBINDS = [
     {"key": "stop", "label": "Emergency stop", "help": "Ends the run and releases the mouse at once. Always needs a key.", "default": "F8"},
     {"key": "capture", "label": "Take calibration picture", "help": "Captures the game for Calibration. Press it while the reel bar is on screen.", "default": "F4"},
 ]
+
+# Fixed keys for a Stream Deck. Its Hotkey action can send them, and neither Roblox nor a keyboard uses them.
+DECK = {"start": "F13", "pause": "F14", "stop": "F15"}
 
 
 def config_dir():
@@ -97,7 +105,7 @@ class Config:
                 "app": {s.key: s.default for s in APP_SETTINGS},
                 "keybinds": {k["key"]: k["default"] for k in KEYBINDS},
                 "learned": {}, "totals": {"caught": 0, "lost": 0},
-                "look": clean_look({}, []), "pictures": [],
+                "look": clean_look({}, []), "pictures": [], "skins": [],
                 "modes": {i: {"values": m.defaults(), "profiles": {}, "profile": None} for i, m in self.modes.items()}}
 
     def _load(self):
@@ -155,6 +163,14 @@ class Config:
             if isinstance(p, dict) and re.fullmatch(r"[0-9a-f]{12}", str(p.get("id"))) and (self.fish_folder / f"{p['id']}.png").is_file():
                 data["pictures"].append({"id": p["id"], "name": str(p.get("name") or "My fish")[:40]})
         data["look"] = clean_look(section(saved, "look"), data["pictures"])
+        for k in saved.get("skins") if isinstance(saved.get("skins"), list) else []:
+            if isinstance(k, dict) and OWN.fullmatch(str(k.get("id"))) and k.get("how") in ("shape", "colours", "pattern", "plate") and self._skin_file(k["id"]).is_file():
+                data["skins"].append({"id": k["id"], "name": str(k.get("name") or "My skin")[:40], "how": k["how"]})
+        kept_skins = {k["id"] for k in data["skins"]} | {k[0] for k in KNOWN}
+        for slot in data["modes"].values():
+            for values in (slot["values"], *slot["profiles"].values()):
+                if values.get("skin", "auto") not in kept_skins:
+                    values["skin"] = "auto"
         for key, value in section(saved, "totals").items():
             if key in data["totals"] and isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 data["totals"][key] = value
@@ -162,8 +178,12 @@ class Config:
             if not isinstance(stored, dict):
                 continue
             if key == "cast":
-                limits = {"lag": 0.16, "time": 8, "run": 9, "rest": 5}
-                data["learned"]["cast"] = {k: v for k, v in stored.items() if k in limits and isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= limits[k]}
+                number = lambda v, lo, hi: isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
+                kept = {k: stored[k] for k, lo, hi in (("time", 0, 8), ("period", 0.4, 4)) if number(stored.get(k), lo, hi)}
+                rows = stored.get("seen") if isinstance(stored.get("seen"), list) else []
+                kept["seen"] = [r for r in rows if isinstance(r, list) and len(r) == 3 and all(number(v, -1, 2) for v in r)][-12:]
+                if "period" in kept:           # older versions measured something else
+                    data["learned"]["cast"] = kept
                 continue
             definitions = next(iter(self.modes.values())).definitions() if key == "shared" else self.modes[key].definitions() if key in self.modes else {}
             if key == "shared":
@@ -273,6 +293,66 @@ class Config:
             slot["profile_changed"] = bool(slot["profile"]) and slot["profiles"][slot["profile"]] != slot["values"]
             slot["profiles"] = sorted(slot["profiles"], key=str.lower)
         return out
+
+    # --- skins it has met, or that were chosen -----------------------------------------
+    def _skin_file(self, name):
+        return self.path.parent / "skins" / f"{name}.npy"
+
+    def skin_strip(self, name):
+        """The kept picture of a skin, or None. Never trusted blindly: it is a file."""
+        try:
+            strip = np.load(self._skin_file(name), allow_pickle=False)
+        except (OSError, ValueError):
+            return None
+        ok = strip.ndim == 3 and strip.shape[2] == 3 and strip.dtype == np.uint8 and 6 <= strip.shape[0] <= 400 and 100 <= strip.shape[1] <= 8000
+        return strip if ok else None
+
+    def skin(self, name):
+        entry = next((s for s in self.data["skins"] if s["id"] == name), None)
+        strip = self.skin_strip(name) if entry else None
+        return None if strip is None else (strip, entry["how"])
+
+    def keep_skin(self, strip, look):
+        how = how_read(look)
+        with self.lock:
+            if how is None or len(self.data["skins"]) >= MOST_SKINS:
+                return None
+            for s in self.data["skins"]:
+                old = self.skin_strip(s["id"])
+                if old is not None and same_skin(strip, old):
+                    return None
+            taken = {s["name"] for s in self.data["skins"]}
+            name = next(f"My skin {i}" for i in range(1, 99) if f"My skin {i}" not in taken)
+            entry = {"id": f"own_{secrets.token_hex(4)}", "name": name, "how": how}
+            try:
+                self._skin_file(entry["id"]).parent.mkdir(parents=True, exist_ok=True)
+                np.save(self._skin_file(entry["id"]), strip, allow_pickle=False)
+                self.data["skins"] = [*self.data["skins"], entry]
+                self.save()
+            except OSError:
+                return None                # a full disk must never stop the fishing
+            return entry
+
+    def rename_skin(self, name, text):
+        text = " ".join(str(text).split())[:40]
+        if not text:
+            raise InvalidValue("Give the skin a name.")
+        with self.lock:
+            if not any(s["id"] == name for s in self.data["skins"]):
+                raise InvalidValue("That skin doesn't exist any more.")
+            self.data["skins"] = [{**s, "name": text} if s["id"] == name else s for s in self.data["skins"]]
+            self.save()
+
+    def delete_skin(self, name):
+        with self.lock:
+            self.data["skins"] = [s for s in self.data["skins"] if s["id"] != name]
+            for slot in self.data["modes"].values():
+                for values in (slot["values"], *slot["profiles"].values()):
+                    if values.get("skin") == name:
+                        values["skin"] = "auto"
+            self.save()
+            if OWN.fullmatch(str(name)):
+                self._skin_file(name).unlink(missing_ok=True)
 
     # --- what the macro learned (same methods as engine.Memory) -------------------------
     def learned(self, key):

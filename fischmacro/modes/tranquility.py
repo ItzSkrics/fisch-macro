@@ -42,6 +42,6 @@ MODE = FishingMode(
     summary="Plays the four-lane music game.",
     description="This rod replaces the reel with a music game. The macro finds the four rings, reads the falling notes and presses their keys in time. If a normal reel shows up instead, it plays that.",
     notice="Built from real pictures of the music game. The four keys below must match Menu, Preferences, Rhythm Game Keybinds in Fisch.", simulation={"lanes": True},
-    settings=fishing_settings() + KEYS + [
+    settings=[s for s in fishing_settings() if s.key != "skin"] + KEYS + [
         S("press_early", "Press early by", "Makes up for the game's reaction time. Raise it if your hits come late.", "number", 40, "Music game", 0, 200, 5, "ms")],
     stats=FishingMode.stats + (("notes", "Notes played"),), appears=appears, play=play)

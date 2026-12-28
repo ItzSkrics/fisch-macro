@@ -6,7 +6,7 @@ import threading
 import time
 
 from . import APP_NAME, VERSION, simulator, update
-from .config import APP_SETTINGS, KEYBINDS, Config
+from .config import APP_SETTINGS, KEYBINDS, Config, DECK
 from .explain import ABOUT
 from .engine import Engine, Memory, RealClock
 from .fishing import MacroError
@@ -18,6 +18,7 @@ from .modes import load_modes
 from .png import png
 from .recorder import Recorder
 from .rods import rod_list
+from .wardrobe import KNOWN, OWN, sample
 from .schema import InvalidValue, rgb
 
 
@@ -40,7 +41,7 @@ class App:
         if backend is None and sys.platform == "win32":
             from .windows import Hotkeys, WindowsBackend
             self.backend = WindowsBackend()
-            Hotkeys(lambda: self.config.data["keybinds"], self.hotkey).start()
+            Hotkeys(self.hotkeys, self.hotkey).start()
         self.engine = Engine(self.log, on_phase=lambda status, phase: self._to_file(f"{status}: {phase}"), limit_minutes=lambda: self.config.data["app"]["session_limit"],
                              auto_resume=lambda: self.config.data["app"]["auto_resume"])
         self.engine.trace = lambda text: self._to_file(f"debug: {text}")
@@ -126,7 +127,7 @@ class App:
     def boot(self):
         return {"name": APP_NAME, "version": VERSION, "modes": [m.to_json() for m in self.modes.values()],
                 "app_settings": [s.to_json() for s in APP_SETTINGS if s.key != "on_top" or self.window],
-                "keybinds": [{**k, "about": ABOUT.get(f"key:{k['key']}")} for k in KEYBINDS], "rods": rod_list(), "can_run": self.backend is not None, "can_mini": self.window is not None, "config": self.config.snapshot(),
+                "keybinds": [{**k, "about": ABOUT.get(f"key:{k['key']}")} for k in KEYBINDS], "rods": rod_list(), "skins": [{"id": i, "name": n, "about": t} for i, n, t in KNOWN], "deck": DECK, "can_run": self.backend is not None, "can_mini": self.window is not None, "config": self.config.snapshot(),
                 "folder": str(self.config.path.parent)}
 
     def state(self, since=0):
@@ -192,6 +193,11 @@ class App:
     def stop(self):
         self.engine.stop()
 
+    def hotkeys(self):
+        """[(action, key)]: your own keys, and the fixed ones for a Stream Deck."""
+        pairs = list(self.config.data["keybinds"].items())
+        return pairs + [(a, k) for a, k in DECK.items() if self.config.data["app"]["stream_deck"] and k not in self.config.data["keybinds"].values()]
+
     def hotkey(self, action):
         try:
             if action == "stop":
@@ -255,6 +261,19 @@ class App:
     def delete_fish_picture(self, picture):
         self.config.delete_picture(picture)
         return self.config.snapshot()
+
+    def skin_picture(self, name):
+        """What a skin looks like, for the list."""
+        kept = self.config.skin_strip(name) if OWN.fullmatch(name) else None
+        return kept if kept is not None else sample(name) if any(name == k[0] for k in KNOWN) else None
+
+    def rename_skin(self, skin, name):
+        self.config.rename_skin(skin, name)
+        return self.config.snapshot()
+
+    def delete_skin(self, skin):
+        self.config.delete_skin(skin)
+        return self._saved("Skin deleted.")
 
     def set_keybind(self, action, key):
         self.config.set_keybind(action, key)

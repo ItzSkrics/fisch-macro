@@ -51,6 +51,14 @@ class _Input(ctypes.Structure):
     _fields_ = [("type", w.DWORD), ("u", _Union)]
 
 
+def exact_clock():
+    """Windows normally wakes a program only every 15 ms. Half a perfect cast's window is shorter than that."""
+    try:
+        ctypes.WinDLL("winmm").timeBeginPeriod(1)
+    except (OSError, AttributeError):
+        pass
+
+
 def set_dpi_aware():
     """Must run before any window opens, or coordinates are wrong on scaled displays."""
     try:
@@ -207,11 +215,13 @@ class Hotkeys(threading.Thread):
     def run(self):
         down = set()
         while True:
-            for action, key in list(self.bindings().items()):
-                if key and user32.GetAsyncKeyState(VK[key]) & 0x8000:
-                    if action not in down:
-                        down.add(action)
+            for action, key in list(self.bindings()):
+                state = user32.GetAsyncKeyState(VK[key]) if key else 0
+                # The lowest bit: it was pressed since the last look. A Stream Deck may be quicker than this loop.
+                if state & 0x8000 or (state & 1 and (action, key) not in down):
+                    if (action, key) not in down:
                         self.on_press(action)
+                    down.add((action, key)) if state & 0x8000 else down.discard((action, key))
                 else:
-                    down.discard(action)
+                    down.discard((action, key))
             time.sleep(0.015)

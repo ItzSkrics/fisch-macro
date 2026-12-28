@@ -12,6 +12,7 @@ def fishing_settings(**defaults):
           "toggle", True, "Automatic"),
         S("auto_tune", "Tune reeling by itself", "Measures how your bar moves and how fast the game reacts, then keeps improving after every reel. Turn off to set Braking and Game delay yourself.",
           "toggle", True, "Automatic"),
+        S("skin", "Skin", "How your reel bar looks. Automatic reads any skin by itself.", "skin", "auto", "Skin"),
         S("cast_hold", "Cast hold time", "How long the mouse is held before releasing the cast. Longer casts go further. Not used while Always perfect cast is on.",
           "number", 700, "Casting", 100, 3000, 10, "ms"),
         S("cast_settle", "Wait after cast", "Pause after releasing, so the bobber can land before looking for the SHAKE button. Not used when shaking with Enter.",
@@ -96,6 +97,10 @@ class Reeler:
 
     def act(self, ctx, bar, now):
         """Extra input a mode wants to send this frame."""
+
+    def final_progress(self, progress, now):
+        """How far the catch was at the end, if the mode knows better than the last picture."""
+        return progress
 
     def finish(self, ctx, seconds):
         """Called once when a reel is over."""

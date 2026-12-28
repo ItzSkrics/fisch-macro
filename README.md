@@ -74,10 +74,13 @@ settings, calibration and profiles. Add its rods to `rods.py`. `normal.py` is th
 
 | File | Job |
 | --- | --- |
-| `vision.py`, `shapes.py`, `skins.py`, `locate.py` | Pixels in, positions out |
+| `vision.py`, `locate.py` | Pixels in, positions out |
 | `learn.py` | Learning what notes and items look like |
 | `lanes.py` | Tranquility: the rings, the falling notes, when to press |
 | `control.py` | When to hold the mouse |
+| `knife.py` | Black Fairy: finding the line on the knife and when it reaches the hole |
+| `plates.py`, `shapes.py`, `skins.py` | Reading the bar and the fish in any skin |
+| `wardrobe.py` | The skins that can be chosen, and keeping new ones |
 | `targets.py` | Following every note, item and mark at once, and planning the bar for all of them |
 | `fishing.py` | The cast, shake, reel loop |
 | `engine.py` | Running, pausing, stopping, errors |

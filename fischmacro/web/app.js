@@ -1,7 +1,7 @@
 import { call } from "./api.js";
 import { calibratePage } from "./calibrate.js";
 import { LABEL, diagram, kindOf } from "./diagram.js";
-import { Aquarium, applyLook } from "./look.js";
+import { Aquarium, applyLook, skinImage } from "./look.js";
 import { lookPage } from "./lookpage.js";
 import { Stage } from "./stage.js";
 import { aboutTab, ask, button, el, explainAll, ico, initTooltips, keyButton, levelIcon, settingGroups, toast } from "./ui.js";
@@ -141,6 +141,19 @@ function modesPage() {
   return { node };
 }
 
+/** Every skin, for the mode that is open. The ones the macro met on this PC come after the known ones. */
+function skinPicker(m) {
+  const own = app.config.skins, using = app.values.skin, def = m.settings.find((s) => s.key === "skin");
+  const card = (s, mine) => el("div", { class: "skin" },
+    el("button", { type: "button", role: "radio", "aria-checked": String(using === s.id), class: "skinpick", "data-tip": s.about || "Met on this PC", onclick: () => using !== s.id && app.saveValue("skin", s.id) },
+      s.id === "auto" ? el("span", { class: "anyskin" }, ico("scan")) : skinImage(s.id), el("b", {}, s.name)),
+    mine && el("div", { class: "pair" },
+      button("", "sliders", async () => { const name = await ask({ title: "Rename skin", confirm: "Rename", input: { placeholder: "Name", value: s.name } }); if (name != null) app.change("rename_skin", { skin: s.id, name }); }, { class: "quiet", "aria-label": `Rename ${s.name}`, "data-tip": "Rename" }),
+      button("", "trash", async () => { if (await ask({ title: `Delete “${s.name}”?`, text: "It is learned again when the macro meets it.", confirm: "Delete", danger: true })) app.change("delete_skin", { skin: s.id }); }, { class: "quiet", "aria-label": `Delete ${s.name}`, "data-tip": "Delete" })));
+  return el("section", { class: "panel pad" }, el("div", { class: "head" }, el("div", {}, el("h2", {}, "Skin"), el("p", { class: "soft" }, `For ${m.name}. Automatic reads any skin. New ones it meets are added here.`))),
+    el("div", { class: "skins", role: "radiogroup", "aria-label": "Skin" }, app.boot.skins.map((s) => card(s, false)), own.map((s) => card(s, true))), aboutTab("skin", "Skin", def.about, "Automatic"));
+}
+
 function tuneSettings() {
   const m = app.mode, slot = app.slot;
   const select = el("select", { "aria-label": "Load a profile", disabled: !slot.profiles.length, onchange: async (e) => {
@@ -164,7 +177,8 @@ function tuneSettings() {
     el("section", { class: "panel pad profiles" }, el("div", { class: "grow" }, el("h2", {}, "Profiles"), el("p", { class: "soft" }, slot.profile ? (slot.profile_changed ? `Changed since “${slot.profile}” was saved` : `Using “${slot.profile}”`) : "Save one per rod or setup.")), select,
       button("Save", "save", () => app.change("save_profile", { mode: m.id, name: slot.profile }), { disabled: !slot.profile_changed, "data-tip": "Update the loaded profile" }), button("Save as", null, saveAs),
       button("", "trash", async () => { if (await ask({ title: `Delete “${slot.profile}”?`, text: "The profile is removed. Your current settings stay as they are.", confirm: "Delete", danger: true })) app.change("delete_profile", { mode: m.id, name: slot.profile }); }, { disabled: !slot.profile, "aria-label": "Delete profile", "data-tip": "Delete the loaded profile" })),
-    settingGroups(m.settings, app.values, (k, v) => app.saveValue(k, v))) };
+    m.settings.some((s) => s.key === "skin") && skinPicker(m),
+    settingGroups(m.settings.filter((s) => s.key !== "skin"), app.values, (k, v) => app.saveValue(k, v))) };
 }
 
 function keysPage() {
@@ -173,7 +187,9 @@ function keysPage() {
   }, { class: "danger" })),
   !app.boot.can_run && el("div", { class: "note warn" }, ico("warn"), el("div", {}, "Hotkeys only work on Windows.")),
   el("section", {}, app.boot.keybinds.map((k) => el("div", { class: "set" }, el("div", {}, el("h3", {}, k.label), el("p", {}, k.help)),
-    el("div", { class: "control" }, keyButton(app.config.keybinds[k.key], (key) => app.change("set_keybind", { action: k.key, key }), { clearable: k.key !== "stop", label: k.label })), aboutTab(`key-${k.key}`, k.label, k.about, k.default))))) };
+    el("div", { class: "control" }, keyButton(app.config.keybinds[k.key], (key) => app.change("set_keybind", { action: k.key, key }), { clearable: k.key !== "stop", label: k.label })), aboutTab(`key-${k.key}`, k.label, k.about, k.default)))),
+  app.boot.can_run && el("section", { class: "group" }, el("h2", {}, "Stream Deck"), el("ul", { class: "rows", style: "margin:0" }, [["Start or resume", "start"], ["Pause or resume", "pause"], ["Stop", "stop"]].map(([label, k]) => el("li", {}, el("span", {}, label), el("kbd", {}, app.boot.deck[k]))),
+    el("li", { style: "display:block" }, el("p", { class: "soft" }, app.config.app.stream_deck ? "In the Stream Deck app, drag Hotkey onto a key and choose one of these." : "Turned off under Settings."))))) };
 }
 
 function settingsPage() {

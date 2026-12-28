@@ -14,7 +14,7 @@ WEB = Path(__file__).parent / "web"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".woff2": "font/woff2", ".svg": "image/svg+xml"}
 ALLOWED = {"boot", "state", "start", "practice", "update_now", "pause", "stop", "set_mode", "set_value", "set_app", "set_keybind", "reset",
-           "copy_calibration", "save_profile", "load_profile", "delete_profile", "clear_log", "capture", "record", "mini", "check_picture", "set_look", "add_fish_picture", "delete_fish_picture"}
+           "copy_calibration", "save_profile", "load_profile", "delete_profile", "clear_log", "capture", "record", "mini", "check_picture", "set_look", "add_fish_picture", "delete_fish_picture", "rename_skin", "delete_skin"}
 
 
 def serve(app, port=0, token=None):
@@ -49,6 +49,11 @@ def serve(app, port=0, token=None):
                     return self.reply(403, {"error": "Forbidden"})
                 picture = app.picture
                 return self.reply(404, {"error": "No picture"}) if picture is None else self.reply(200, png(picture), "image/png")
+            if path.startswith("/skin/"):
+                if not secrets.compare_digest(self.headers.get("X-Key", ""), token):
+                    return self.reply(403, {"error": "Forbidden"})
+                strip = app.skin_picture(path[6:])
+                return self.reply(404, {"error": "No picture"}) if strip is None else self.reply(200, png(strip), "image/png")
             if path.startswith("/fish/"):
                 if not secrets.compare_digest(self.headers.get("X-Key", ""), token):
                     return self.reply(403, {"error": "Forbidden"})

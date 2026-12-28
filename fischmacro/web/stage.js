@@ -124,6 +124,7 @@ export class Stage {
     if (!mini) this.extras(live, g, at, surface, T, B, W, accent, box, c);
     box(L - 4, T - 4, R + 4, B + 4, mini ? 8 : 11, "#0b1220d9");
     box(x0, T, x1, B, mini ? 5 : 8, inside ? scene.bar || accent : "#6b7280");
+    if (live.knife != null) { const y = T - 46; box(at(0.22), y - 9, at(0.72), y + 9, 5, "#101a2bb0"); c.beginPath(); c.arc(at(0.5), y, 6, 0, 7); c.strokeStyle = "#ffffff90"; c.stroke(); box(at(live.knife) - 2, y - 17, at(live.knife) + 2, y + 17, 2, "#fff"); }
     if (live.spot) { const h = Math.max(live.spot.w / 2, 0.012); box(at(live.spot.x - h), T, at(live.spot.x + h), B, 5, live.spot.glow ? "#fff" : "#101a2bb0"); }
     if (!mini && !this.caughtFish(at(g.fish), y, this.face, time)) this.fish(at(g.fish), y, 1, this.face, Math.sin(time * 11), "#eaf1fa", "#101a2b");
     box(at(g.fish) - 2, T - 5, at(g.fish) + 2, B + 5, 2, "#0b1220"); box(at(g.fish) - 1, T - 5, at(g.fish) + 1, B + 5, 1, "#fff");

@@ -16,7 +16,7 @@ MODES = load_modes()
 
 @pytest.mark.parametrize("mode", list(MODES))
 def test_every_mode_catches_fish_on_a_real_looking_screen(mode):
-    engine, sim, logs = play(mode, "player", seconds=60)
+    engine, sim, logs = play(mode, "player", seconds=100 if mode == "pinions_aria" else 60)         # its catches take longest
     print(mode, sim.caught, sim.lost, sim.hits, sim.misses, sim.off_beat)
     assert sim.lost == 0 and sim.caught >= (2 if mode == "pinions_aria" else 3), logs
     if mode != "tranquility":

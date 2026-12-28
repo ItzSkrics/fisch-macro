@@ -55,6 +55,7 @@ class RealSim(Simulator):
             self.origin = (X0, Y0)
             img = np.empty((Y1 - Y0, X1 - X0, 3), np.uint8)
             self._scene(img)
+            self._draw_cast(img)
             if self.messages:
                 self._draw_messages(img)
             if self.state == "shake":
@@ -90,8 +91,9 @@ class RealSim(Simulator):
         at = lambda f: x0 + f * L
         l, r, T, B = at(self.pos - self.width / 2), at(self.pos + self.width / 2), y - 27 * k, y + 27 * k
         inside, f = abs(self.fish - self.pos) <= self.width / 2, at(self.fish)
-        if self.rod == "lullaby":
+        if self.metronome:
             self._draw_dial(img, self.W / 2, y, L)
+        if self.rod == "lullaby":
             self.blend(img, 0, y - 36 * k, self.W, y + 45 * k, (190, 190, 235), 0.45)          # the light beam behind it
             self.blend(img, x0, y - 21 * k, x0 + L, y + 21 * k, (48, 42, 60), 0.92)
             self.across(img, l, T, r, B, [(250, 212, 200), (250, 235, 192), (222, 246, 214), (210, 240, 244)])
@@ -107,6 +109,12 @@ class RealSim(Simulator):
             self._rect(img, f - 5.5 * k, y - 38 * k, f + 5.5 * k, y + 36 * k, (38, 33, 40))
             self._circle(img, f, y - 96 * k, 13 * k, (246, 246, 255), (255, 255, 255))            # the white light above it
             fill, empty = [(250, 212, 200), (250, 235, 192), (222, 246, 214)], ((52, 46, 62), 0.95)
+        elif self.rod == "guitar":
+            self._guitar(img, at, l, r, f, y, k)
+            fill, empty = [(96, 150, 104), (112, 166, 118)], ((8, 8, 8), 0.95)
+        elif self.rod in PAINTED:
+            self._painted(img, PAINTED[self.rod], y, k, inside)
+            fill, empty = [(236, 236, 236)] * 2, ((16, 14, 18), 0.85)
         elif self.rod == "aria":
             self.blend(img, x0, y - 21 * k, x0 + L, y + 21 * k, (208, 198, 222), 0.78)
             self._rect(img, l - 2 * k, T - 2 * k, r + 2 * k, B + 2 * k, (238, 240, 252))
@@ -145,6 +153,8 @@ class RealSim(Simulator):
 
     def _extras(self, img, at):
         k = self.k
+        if self.knife:
+            self._knife(img)
         for x, lands in self.marks:
             p = at(x)
             self._rect(img, p - 4 * k, self.y - 92 * k, p + 4 * k, self.y - 64 * k, (255, 210, 60))
@@ -166,6 +176,77 @@ class RealSim(Simulator):
             p = at(self.spot[0])
             self._rect(img, p - 15 * k, self.y - 22 * k, p + 15 * k, self.y + 22 * k, (226, 96, 255) if self.t >= self.spot[1] - 0.35 else (128, 52, 150))
 
+    def _guitar(self, img, at, l, r, f, y, k):
+        """Black Fairy, as on video: a neck with strings, plants over both ends, a dark bar with a thin light edge and a cross
+        in its middle, and a silver blade for the fish. A stunned fish is hidden by smoke."""
+        ox, oy = self.origin
+        H, W = img.shape[:2]
+        T, B = int(round(y - 27 * k)), int(round(y + 27 * k))
+        a, b, c, d = max(0, int(self.x0 - ox)), min(W, int(self.x0 + self.L - ox)), max(0, T - oy), min(H, B - oy)
+        if a < b and c < d:
+            xx, yy = np.meshgrid(np.arange(a, b) + ox, np.arange(c, d) + oy)
+            u, v = (xx - self.x0) / self.L, (yy - T) / (B - T)
+            part = np.empty((d - c, b - a, 3), np.float32)
+            part[:] = (21, 20, 19)
+            for s in range(5):                                   # the strings
+                part[np.abs(v - (0.17 + 0.155 * s)) * (B - T) < 0.8 * max(1, k)] = (88, 86, 82)
+            for lo, hi, c1 in ((0.0, 0.11, (62, 84, 74)), (0.74, 0.93, (76, 104, 84))):                  # plants
+                leaf = (np.sin(u * 310 + v * 9) + np.sin(u * 170 - v * 13) + np.sin(v * 17)) > 0.55
+                part[leaf & (u > lo) & (u < hi)] = c1
+            on = (xx >= l) & (xx < r)
+            w = np.clip((xx - l) / (r - l), 0, 1)                # the bar: grey with rusty clouds, over everything else
+            cloud = 9 * np.sin(w * 23 + v * 3) * np.cos(v * 5 + w * 9)
+            tone = np.stack((40 + 22 * np.exp(-((w - 0.36) / 0.09) ** 2) + 18 * np.exp(-((w - 0.75) / 0.13) ** 2) + cloud, 36 + cloud * 0.6, 35 + cloud * 0.6), axis=2)
+            part[on] = tone[on]
+            rim = on & ((np.minimum(xx - l, r - xx) < 2.6 * k) | (np.minimum(yy - T, B - yy) < 2 * k))
+            part[rim] = (82, 102, 96)
+            q = (xx - (l + r) / 2) / k
+            part[on & (np.abs(q) < 10)] = (58, 48, 24)           # the cross
+            part[on & (np.abs(q) < 33) & (v > 0.22) & (v < 0.62)] = (44, 38, 24)
+            img[c:d, a:b] = np.clip(part, 0, 255).astype(np.uint8)
+        if self.t < self.stunned_fish and self.t % 1.3 < 0.9:
+            self.blend(img, f - 34 * k, y - 60 * k, f + 34 * k, y + 40 * k, (126, 140, 120), 0.75)
+            return
+        for j in range(int(-70 * k), int(36 * k)):               # the blade points down, a little slanted
+            wide, lean = 9 * (1 - (j / k + 70) / 130), (j / k) * 0.045
+            self._rect(img, f + (lean - wide) * k, y + j, f + lean * k, y + j + 1, (198, 198, 202))
+            self._rect(img, f + lean * k, y + j, f + (lean + wide * 0.8) * k, y + j + 1, (92, 90, 94))
+
+    def _painted(self, img, skin, y, k, inside):
+        """Any other skin, from its colours; decorated ones with fangs and flowers."""
+        x0, L, T, high = self.x0, self.L, y - 27 * k, 54 * k
+        keep, self.skin = self.skin, skin
+        self._rect(img, x0, T, x0 + L, T + high, skin["track"])
+        self._rect(img, x0 + (self.pos - self.width / 2) * L, T, x0 + (self.pos + self.width / 2) * L, T + high, skin["bar"] if inside else tuple(int(v * 0.35 + r * 0.65) for v, r in zip(skin["bar"], (110, 22, 26))))
+        if skin.get("decorated"):
+            self._decorate(img, x0, T, L, high, inside)
+        else:
+            f = x0 + self.fish * L
+            self._rect(img, f - 5.5 * k, T - 12 * k, f + 5.5 * k, T + high + 12 * k, skin["fish"])
+        self.skin = keep
+
+    def _knife(self, img):
+        """Measured on video, at 1920 wide: 422 px of blade and handle, holes, and the line with its green cap."""
+        u, cx, cy = self.W / 1920, self.W / 2, 0.5763 * self.H
+        grown = min(1.0, (self.t - self.knife[1]) / 0.07)
+        X, Y = lambda v: cx + v * u * grown, lambda v: cy + v * u * grown
+        self._rect(img, X(-226), Y(-41), X(108), Y(41), (150, 150, 144))
+        self._rect(img, X(-190), Y(-26), X(-20), Y(32), (38, 38, 34))
+        self._rect(img, X(-20), Y(-26), X(100), Y(32), (122, 124, 108))
+        self._rect(img, X(108), Y(-38), X(228), Y(-6), (24, 26, 22))
+        self._rect(img, X(108), Y(-6), X(146), Y(34), (18, 18, 16))
+        for hx, hw, hh in ((-68, 9, 6), (0, 14, 20), (68, 9, 6)):
+            self._rect(img, X(hx - hw), Y(-hh), X(hx + hw), Y(hh), (96, 62, 60))
+        self._rect(img, X(-34), Y(58), X(34), Y(76), (250, 250, 250))
+        if self.knife[2]:
+            self._circle(img, cx, cy, 92 * u, (214, 226, 190), None)
+            return
+        x, side = self.knife_at() * self.W, self.knife[0]
+        self.blend(img, min(x, x + side * 30 * u), cy - 44 * u, max(x, x + side * 30 * u), cy + 44 * u, (150, 150, 150), 0.3)
+        self._rect(img, x - 5 * u, cy - 61 * u, x + 4 * u, cy - 40 * u, (112, 128, 90))
+        self._rect(img, x - 5 * u, cy - 40 * u, x + 4 * u, cy + 24 * u, (5, 4, 6))
+        self._rect(img, x - 5 * u, cy + 24 * u, x + 4 * u, cy + 54 * u, (130, 126, 136))
+
     def _star(self, img, cx, cy, r):
         ox, oy = self.origin
         for flip in (1, -1):
@@ -175,8 +256,16 @@ class RealSim(Simulator):
                 self._rect(img, cx - half, y, cx + half, y + 1, (28, 24, 28))
 
 
+PAINTED = {
+    "red": {"bar": (200, 40, 40), "track": (24, 20, 24), "fish": (240, 220, 200)},
+    "dark": {"bar": (66, 68, 78), "track": (28, 30, 36), "fish": (150, 160, 180)},
+    "wood": {"bar": (250, 225, 90), "track": (120, 78, 44), "fish": (60, 40, 30)},
+    "vampire": {"decorated": "fish", "bar": (205, 0, 4), "track": (200, 200, 200), "teeth": (240, 240, 238), "fish": (116, 60, 38), "flower": (120, 4, 8)},
+    "frozen": {"decorated": "fish", "bar": (90, 190, 235), "track": (46, 60, 110), "teeth": (225, 245, 255), "fish": (250, 214, 90), "flower": (150, 90, 200)},
+}
+LOOKS = ["normal", "lullaby", "aria", "guitar", *PAINTED]
 # Pinion's Aria doubles the bar's speed. A usual bar was measured at 0.66 on a real PC.
-ROD = {"lullaby": ("lullaby", {"width": 0.58}), "pinions_aria": ("aria", {"width": 0.30, "push": 1.32})}
+ROD = {"black_fairy": ("guitar", {"width": 0.425, "push": 0.66}), "lullaby": ("lullaby", {"width": 0.58}), "pinions_aria": ("aria", {"width": 0.30, "push": 1.32})}
 
 
 def play(mode_id, scene="day", seconds=100, seed=1, frame=1 / 60, sim=None, rod=None, delay=0.05, **changes):

@@ -2,6 +2,15 @@
 import { clamp, contrast, hex, lch } from "./colour.js";
 import { fishById, floats, sprite, swim } from "./fish.js";
 
+/** A picture of a skin's reel bar. */
+export function skinImage(id) {
+  const c = document.createElement("canvas");
+  c.width = 420; c.height = 30; c.setAttribute("aria-hidden", "true");
+  fetch(`/skin/${id}`, { headers: { "X-Key": key } }).then((r) => (r.ok ? r.blob() : Promise.reject(new Error("gone")))).then(createImageBitmap)
+    .then((b) => c.getContext("2d").drawImage(b, 0, 0, c.width, c.height)).catch(() => c.classList.add("gone"));
+  return c;
+}
+
 export const PRESETS = [
   ["Midnight", {}],
   ["Deep sea", { accent: "#3fd0ff", base: "#07131f", water: "#0b4a80", bar: "#7fe3ff" }],

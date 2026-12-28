@@ -210,7 +210,7 @@ def test_bar_physics_are_measured(push, fall, delay):
 def test_rod_finder_points_at_real_modes():
     from fischmacro.rods import RODS
     modes = load_modes()
-    assert len(modes) == 19 and len({m.name for m in modes.values()}) == 19
+    assert len(modes) == 20 and len({m.name for m in modes.values()}) == 20
     assert all(mode in modes and played in ("full", "reel") for _, mode, played, _ in RODS)
     assert {m for _, m, _, _ in RODS} >= set(modes), "every mode is reachable from the finder"
     assert all(note for _, _, played, note in RODS if played == "reel"), "say what isn't played"

@@ -8,7 +8,7 @@ from .autotune import AutoController
 from .castmeter import AREA, perfect_hold
 from .control import BarController
 from .prompt import find_button
-from .locate import SEARCH, Layout, locate, progress_area, read_progress, reel_from_progress
+from .locate import SEARCH, Layout, locate, progress_area, read_progress, reel_from_progress, usual_place
 from .schema import rgb
 from .shapes import frame_area, framed, locate_mirrored
 from .skins import Watch, learn_look
@@ -294,7 +294,7 @@ def shake(ctx, mode, game):
 def _shake(ctx, mode, game, enter):
     ctx.phase("Shaking")
     start = ctx.now()
-    tally, watch, prompts = {"fish": 0, "bar": 0}, Watch(), Prompts(ctx)
+    tally, watch, prompts = {"fish": 0, "bar": 0}, Watch(ctx.wear(mode)[0]), Prompts(ctx)
     while ctx.now() - start < ctx.settings()["bite_timeout"]:
         if mode.appears:
             game["found"] = mode.appears(ctx, mode, game)
@@ -330,7 +330,7 @@ def find_layout(ctx):
     screen = ctx.grab(SEARCH)
     found = locate(screen)
     if found is None:                      # another skin, or something bright behind it: go by shape and progress bar
-        for place in [Layout(box, None, None) for box in locate_mirrored(screen, SEARCH)] + [reel_from_progress(screen)]:
+        for place in [Layout(box, None, None) for box in locate_mirrored(screen, SEARCH)] + [reel_from_progress(screen), usual_place(ctx.aspect)]:
             if place and _fits(ctx, place) and outlined(ctx, place) and _is_reel(ctx, place):
                 found = place
                 break
@@ -404,7 +404,7 @@ def _is_reel(ctx, place):
         ctx.sleep(0.03)
     if any(q.shape != strips[0].shape for q in strips):                # the window was just resized
         return False
-    look = learn_look(strips)
+    look = learn_look(strips, ctx.prefer)
     if look is not None:
         ctx.look = look
         return True
@@ -445,9 +445,10 @@ def reel(ctx, mode, fresh=True):
         bar = BarController(ctx.settings)
     start = last_seen = ctx.now()
     last_fish, changed = 0.5, -9.0
-    watch, area = Watch() if s["auto_find"] else None, s["reel"]
+    prefer, saved = ctx.wear(mode)                 # the skin chosen for this mode, if any
+    watch, area = Watch(prefer) if s["auto_find"] else None, s["reel"]
     if s["auto_find"]:
-        reeler.look = ctx.look                     # as it was a moment ago; read anew while the bar is locked
+        reeler.look = ctx.look or saved()          # as it was a moment ago; read anew while the bar is locked
     frozen = Frozen(start)
     settled = ctx.sure or start - ctx.placed < 2
     checked, progress, read_at = not s["auto_find"] or settled, None, 0.0
@@ -460,7 +461,11 @@ def reel(ctx, mode, fresh=True):
             find_layout(ctx)
             now = ctx.now()
             if ctx.settings()["reel"] != area:     # measured more exactly, so look again too
-                area, reeler.look, watch = ctx.settings()["reel"], None, Watch()
+                old, area, watch = area, ctx.settings()["reel"], Watch(prefer)
+                wide, high = ctx.backend.size()
+                pixels = lambda r: (round(r[2] * wide) - round(r[0] * wide), round(r[3] * high) - round(r[1] * high))
+                if pixels(old) != pixels(area) or abs(old[1] - area[1]) * high > 4:
+                    reeler.look = None             # what was learned doesn't fit any more; otherwise it stays
         image = ctx.grab(reeler.region())
         now = ctx.now()                            # the picture shows this moment, not the one before the capture
         seen = reeler.read(image, now)
@@ -470,6 +475,7 @@ def reel(ctx, mode, fresh=True):
             if look:
                 if hasattr(look, "like"):
                     look.like(ctx.look)
+                ctx.memory.keep_skin(watch.strips[-1], look)
                 reeler.look, ctx.look, watch = look, look, None
                 seen = reeler.read_track(reeler.track, s)
                 told = None if look.plain else look.describe()
@@ -532,6 +538,7 @@ def reel(ctx, mode, fresh=True):
     if seconds < 1:
         return None                                # a flicker, not a catch
     ctx.stats["on_fish"] = f"{bar.on_fish:.0%}"
+    progress = reeler.final_progress(progress, last_seen)
     if progress is not None and not 0.3 < progress < 0.7:
         ctx.stats["caught" if progress >= 0.7 else "lost"] += 1
     if seconds > 3 and bar.on_fish > 0.5 and steady >= 6:

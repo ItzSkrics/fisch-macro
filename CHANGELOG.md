@@ -1,5 +1,13 @@
 # What's new
 
+## 1.13.0
+- New mode: Black Fairy. It reads the guitar reel, follows the line on the Soul Judgement knife and presses when it is over the hole in the middle.
+- Always perfect cast works out the whole up and down of the meter, which is about 0.8 seconds per round, and lets go at the very top on the first way up. It used to read the result wrongly, because the meter jumps up in size after letting go, and then changed its timing the wrong way.
+- Skins: choose one under Tuning, in every mode. Automatic still reads any skin. Skins it meets are kept there under a name.
+- Every mode works with every skin. The bar is no longer mixed up with the track when it changes colour, and a skin that was just learned isn't forgotten any more.
+- Oppressor sees landing spots next to the bar with other skins too, and no longer takes fangs or flowers for one.
+- Stream Deck: F13 starts, F14 pauses and F15 stops. Put the Hotkey action on a key to send them.
+
 ## 1.12.0
 - Follows every target at once: notes, items, rocks and harpoon marks. It works out where and when each one lands and plans the bar two seconds ahead for all of them and the fish together.
 - Never mistakes a light piece of the track for your bar when the fish leaves it. A bar can't jump, so it now looks where the bar just was.
