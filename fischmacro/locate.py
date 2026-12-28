@@ -28,7 +28,7 @@ class Layout:
         if self.fish:
             out["fish"] = self.fish
         # Extra areas sit above the track, with the same left and right ends.
-        for key, tall in (("notes_area", 0.39), ("marks_area", 0.10)):
+        for key, tall in (("notes_area", 0.58), ("marks_area", 0.10)):
             out[key] = [x0, round(max(0.0, y0 - tall), 5), x1, round(y0 - 0.005, 5)]
         return out
 

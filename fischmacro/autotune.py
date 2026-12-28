@@ -187,7 +187,7 @@ class AutoController:
         if found and found["fit"] > 0.9:
             self.model.update(found)
 
-    def score(self, fish, target, now):
+    def score(self, fish, target, now, tune=True):
         if self.locked:
             return
         half = max(self.width / 2, 0.02)
@@ -195,7 +195,8 @@ class AutoController:
         self.on += abs(fish - self.pos) <= half
         miss = min(abs(target - self.pos) / half, 2.5)
         self.error += miss
-        self.tuner.feed(miss + (1.0 if abs(fish - self.pos) > half else 0.0), now)
+        if tune:
+            self.tuner.feed(miss + (1.0 if abs(fish - self.pos) > half else 0.0), now)
 
     # --- deciding ----------------------------------------------------------------------
     def ahead(self, now):

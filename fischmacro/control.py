@@ -33,7 +33,7 @@ class BarController:
     def pressed(self, down, now):
         pass
 
-    def score(self, fish, target, now):
+    def score(self, fish, target, now, tune=True):
         self.frames += 1
         self.on += abs(fish - self.pos) <= self.width / 2
 

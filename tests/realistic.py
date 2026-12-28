@@ -60,6 +60,8 @@ class RealSim(Simulator):
             if self.state == "shake":
                 self._draw_shake(img)
             elif self.state == "reel":
+                if self.rod == "aria":                           # the whole screen gets darker, as on the video
+                    img[:] = (img * 0.55).astype(np.uint8)
                 self.y = self.rest + 0.30 * self.H * math.exp(-7.1 * (self.t - self.hooked)) * self.slides
                 self._draw_reel(img)
             elif self.slides and self.t - self.landed_at < 0.35:     # it slides out of the picture again
@@ -108,7 +110,12 @@ class RealSim(Simulator):
         elif self.rod == "aria":
             self.blend(img, x0, y - 21 * k, x0 + L, y + 21 * k, (208, 198, 222), 0.78)
             self._rect(img, l - 2 * k, T - 2 * k, r + 2 * k, B + 2 * k, (238, 240, 252))
-            self.across(img, l, T, r, B, [(168, 226, 244), (188, 206, 246), (232, 196, 246)])
+            if inside:
+                self.across(img, l, T, r, B, [(168, 226, 244), (188, 206, 246), (232, 196, 246)])
+            else:                                                # greyish red, more so in the middle
+                self.across(img, l, T, r, B, [(118, 128, 142), (176, 104, 130), (160, 100, 130)])
+            if self.t - self.missed_at < 0.35:
+                self.blend(img, l, T, r, B, (222, 60, 66), 0.75)
             for d, c in ((0, (70, 214, 232)), (1, (232, 130, 226))):
                 self._rect(img, f - 5.5 * k, y + (-42 + 40 * d) * k, f + 5.5 * k, y + (-2 + 40 * d) * k, c)
             self._rect(img, f - 24 * k, y - 95 * k, f + 14 * k, y - 60 * k, (236, 226, 246))      # the dove
@@ -142,14 +149,19 @@ class RealSim(Simulator):
             p = at(x)
             self._rect(img, p - 4 * k, self.y - 92 * k, p + 4 * k, self.y - 64 * k, (255, 210, 60))
             self._rect(img, p - 4 * k, self.y - 58 * k, p + 4 * k, self.y - 48 * k, (255, 210, 60))
-        for i, (x, v) in enumerate(self.items if not self.lanes else []):
-            p, q = at(x), (0.45 + v * 0.388) * self.H
-            self._rect(img, p - 13 * k, q - 26 * k, p + 13 * k, q, (90, 200, 120) if i % 2 == 0 or self.rocks else (235, 120, 60))
-        for x, v in self.notes:
-            p, top = at(x), 0.456 * self.H
-            q = top + v * (self.y - 27 * k - top)
-            self._rect(img, p - 11 * k, q - 10 * k, p + 11 * k, q + 9 * k, (196, 160, 255))
-            self._rect(img, p + 7 * k, q - 34 * k, p + 11 * k, q, (196, 160, 255))
+        for x, v, _, colour, _ in (self.items if not self.lanes else []):
+            p, q = at(x), 0.30 * self.H + v * (self.y - 27 * k - 0.30 * self.H)
+            self._rect(img, p - 13 * k, q - 26 * k, p + 13 * k, q, colour)
+        for x, v, _ in self.notes:                                  # measured on video: lilac turning light blue, with a glow
+            p, q = at(x), 0.30 * self.H + v * (self.y - 27 * k - 0.30 * self.H)
+            lilac, blue = (200, 200, 240), (189, 204, 241)
+            for r, much in ((40, 0.10), (32, 0.14)):
+                self.blend(img, p - r * k, q - (22 + r) * k, p + r * k, q - (22 - r) * k, (150, 140, 215), much)
+            self._rect(img, p - 11 * k, q - 45 * k, p + 23 * k, q - 36 * k, lilac)                 # the beam, two stems, two heads
+            self._rect(img, p - 11 * k, q - 45 * k, p - 6 * k, q - 4 * k, lilac)
+            self._rect(img, p + 18 * k, q - 45 * k, p + 23 * k, q - 4 * k, blue)
+            self._rect(img, p - 23 * k, q - 12 * k, p - 6 * k, q, blue)
+            self._rect(img, p + 6 * k, q - 12 * k, p + 23 * k, q, blue)
         if self.spot:
             p = at(self.spot[0])
             self._rect(img, p - 15 * k, self.y - 22 * k, p + 15 * k, self.y + 22 * k, (226, 96, 255) if self.t >= self.spot[1] - 0.35 else (128, 52, 150))
@@ -163,7 +175,8 @@ class RealSim(Simulator):
                 self._rect(img, cx - half, y, cx + half, y + 1, (28, 24, 28))
 
 
-ROD = {"lullaby": ("lullaby", {"width": 0.58}), "pinions_aria": ("aria", {"width": 0.36})}
+# Pinion's Aria doubles the bar's speed. A usual bar was measured at 0.66 on a real PC.
+ROD = {"lullaby": ("lullaby", {"width": 0.58}), "pinions_aria": ("aria", {"width": 0.30, "push": 1.32})}
 
 
 def play(mode_id, scene="day", seconds=100, seed=1, frame=1 / 60, sim=None, rod=None, delay=0.05, **changes):

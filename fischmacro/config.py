@@ -12,7 +12,9 @@ from pathlib import Path
 from . import autotune
 from .engine import Memory
 from .keys import HOTKEY_BLOCKED, VK
+from .locate import Layout
 from .schema import InvalidValue, Setting as S
+from .targets import Tracker
 
 APP_SETTINGS = [
     S("perfect_cast", "Always perfect cast", "Watches the cast meter next to your character and lets go when the white bar is in the green. Replaces Cast hold time in every mode.",
@@ -91,7 +93,7 @@ class Config:
 
     # --- loading and saving ------------------------------------------------------------
     def _fresh(self):
-        return {"version": 3, "active_mode": next(iter(self.modes)),
+        return {"version": 4, "active_mode": next(iter(self.modes)),
                 "app": {s.key: s.default for s in APP_SETTINGS},
                 "keybinds": {k["key"]: k["default"] for k in KEYBINDS},
                 "learned": {}, "totals": {"caught": 0, "lost": 0},
@@ -117,6 +119,8 @@ class Config:
 
         if saved.get("version", 1) < 2:
             self._upgrade_from_1(saved)
+        if saved.get("version", 1) < 4:
+            self._upgrade_from_3(saved)
 
         skipped = []
         section = lambda parent, key: parent.get(key) if isinstance(parent.get(key), dict) else {}
@@ -170,6 +174,14 @@ class Config:
                 if name in autotune.DEFAULTS:
                     if autotune.clean({name: value})[name] == value:
                         kept[name] = value
+                elif name == "targets" and isinstance(value, dict):
+                    tracker = Tracker()        # takes only what makes sense
+                    tracker.recall(value)
+                    kept[name] = tracker.memory()
+                elif name == "more" and isinstance(value, list):
+                    kept[name] = [v for v in value if isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v)][:8]
+                elif name == "looks" and isinstance(value, int) and 0 <= value < 100:
+                    kept[name] = value
                 elif name in definitions:
                     try:
                         kept[name] = definitions[name].clean(value)
@@ -195,6 +207,27 @@ class Config:
                 for m in self.modes:
                     if data["modes"][m]["values"].get(key) == usual[m]:
                         data["modes"][m]["values"][key] = changed
+
+    @staticmethod
+    def _upgrade_from_3(saved):
+        """Notes and items used to be looked for from halfway down only, and white names could pass for items."""
+        part = lambda d, key: d.get(key) if isinstance(d, dict) and isinstance(d.get(key), dict) else {}
+        for slot in part(saved, "modes").values():
+            for values in (part(slot, "values"), *part(slot, "profiles").values()):
+                if not isinstance(values, dict):
+                    continue
+                if values.get("notes_area") == [0.3010, 0.4500, 0.6990, 0.8360]:
+                    del values["notes_area"]
+                if values.get("note_priority") == "fish":
+                    values["reach"] = "fish"
+        part(part(saved, "learned"), "shared").pop("notes_area", None)
+        reel = part(part(saved, "learned"), "shared").get("reel")
+        if isinstance(reel, list) and len(reel) == 4 and all(isinstance(v, (int, float)) for v in reel):
+            saved["learned"]["shared"]["notes_area"] = Layout(reel, None, None).values()["notes_area"]
+        for key, stored in part(saved, "learned").items():
+            if key != "shared" and isinstance(stored, dict):
+                for name in ("item", "item_alt", "mark", "note"):         # learned again within one catch, and more carefully
+                    stored.pop(name, None)
 
     @staticmethod
     def _upgrade_from_1(saved):

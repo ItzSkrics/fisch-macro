@@ -1,5 +1,15 @@
 # What's new
 
+## 1.12.0
+- Follows every target at once: notes, items, rocks and harpoon marks. It works out where and when each one lands and plans the bar two seconds ahead for all of them and the fish together.
+- Never mistakes a light piece of the track for your bar when the fish leaves it. A bar can't jump, so it now looks where the bar just was.
+- Between targets it waits where the next one can be reached, and it presses less often than before.
+- Sees notes and items from where they appear, not only from halfway down.
+- Pinion's Aria catches notes from the first one on, without having to learn them first.
+- Items: names over people's heads are no longer mistaken for them. Fruit and presents of many colours are all learned.
+- When a fish is nearly lost, the fish comes first. Stay on fish is still there if you want it always.
+- The settings Early arrival, Edge safety and Fish safety are gone. It now measures what they were for.
+
 ## 1.11.0
 - Casts again right after a catch. The text about your catch is no longer mistaken for a new reel, and a reel is no longer lost and cast over while it slides in.
 - Lullaby: measured again on video. All six songs work, including the ones where half the dial is lit, and the clicks follow the hand's real movement.

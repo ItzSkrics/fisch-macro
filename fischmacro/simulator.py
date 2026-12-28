@@ -11,8 +11,10 @@ import numpy as np
 
 COLOURS = {"fish": "#434B5B", "bar": "#F1F1F1", "bar_off": "#6E161A", "shake_colour": "#FFFFFF",
            "note": "#F2C14E", "note_alt": None, "mark": "#FF4D4D"}
-LAYOUT = {"reel": [0.30, 0.840, 0.70, 0.8771], "notes_area": [0.30, 0.45, 0.70, 0.838], "shake": [0.2, 0.1, 0.8, 0.74],
+LAYOUT = {"reel": [0.30, 0.840, 0.70, 0.8771], "notes_area": [0.30, 0.26, 0.70, 0.838], "shake": [0.2, 0.1, 0.8, 0.74],
           "marks_area": [0.30, 0.76, 0.70, 0.835]}
+ITEMS = ((90, 200, 120), (235, 120, 60), (70, 130, 240), (240, 210, 70), (200, 80, 200))
+FROM = 0.30                                # where notes and items appear, in window heights
 _rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
 
 
@@ -40,11 +42,17 @@ class Simulator:
 
     def __init__(self, clock, aria=False, seed=None, delay=0.05, bites=True, lockout=1.0, parry=False,
                  harpoons=False, metronome=False, width=0.30, swing=None, song="resistant", push=None, fall=None, scenery=None, skin=None,
-                 cast_speed=0.9, cast_curve=False, cast_at=(0.60, 0.24, 8, 190), items=False, rocks=False, ability=False, clicks=False, holds=0, lanes=False, prompt="round", messages=True, measured=False, calm=0.9):
+                 cast_speed=0.9, cast_curve=False, cast_at=(0.60, 0.24, 8, 190), items=False, rocks=False, ability=False, clicks=False, holds=0, lanes=False, prompt="round", messages=True, measured=False, calm=0.9,
+                 note_speed=0.6, note_gap=None, item_speed=0.35, item_gap=(0.8, 1.6), drift=0.0, item_colours=2, note_miss=0.05):
         self.lock = threading.RLock()
         self.items_on, self.rocks, self.ability, self.clicks, self.hold_need = items, rocks, ability, clicks, holds
         self.items, self.next_item, self.boost_at, self.uses, self.held_since = [], 0.0, -9.0, 0, None
-        self.lanes = lanes
+        self.possible, self.got = 0, 0               # targets the bar could have reached from where it was, and how many of those it hit
+        self.note_miss = note_miss
+        self.item_colours = 1 if rocks else item_colours
+        self.lanes, self.missed_at = lanes, -9.0
+        self.note_speed, self.note_gap = note_speed, note_gap      # window heights per second, as measured on video; seconds between notes
+        self.item_speed, self.item_gap, self.drift = item_speed, item_gap, drift      # drift: sideways, track lengths per second
         self.measured, self.calm = measured, calm    # move like the recording of a real reel; calm is Resilience
         self.prompt_look, self.messages, self.landed_at = prompt, messages, -99.0      # the last catch, for its message
         self.cancelled, self.recasts = False, 0      # a click beside the prompt pulls the line in
@@ -269,15 +277,15 @@ class Simulator:
             p, y = L + x * span, 0.775 * self.H
             self._rect(img, p - 3, y, p + 3, y + 16, _rgb(COLOURS["mark"]))
             self._rect(img, p - 3, y + 20, p + 3, y + 26, _rgb(COLOURS["mark"]))
-        for k, (x, y) in enumerate(self.items):
-            p, q = L + x * span, (0.45 + y * 0.388) * self.H
-            self._rect(img, p - 9, q - 16, p + 9, q, (90, 200, 120) if k % 2 == 0 or self.rocks else (235, 120, 60))
+        for x, y, _, colour, _ in self.items:
+            p, q = L + x * span, (FROM + y * (0.838 - FROM)) * self.H
+            self._rect(img, p - 9, q - 16, p + 9, q, colour)
         f = L + self.fish * span
         self._rect(img, f - 2, T, f + 2, B, self.skin.get("fish", _rgb(COLOURS["fish"])))
         if self.skin.get("decorated"):
             self._decorate(img, L, T, span, high, inside)
-        top = LAYOUT["notes_area"][1] * self.H
-        for x, y in self.notes:
+        top = FROM * self.H
+        for x, y, _ in self.notes:
             px, py = L + x * span, top + y * (T - top)
             self._rect(img, px - 8, py - 7, px + 8, py + 7, _rgb(COLOURS["note"]))
             self._rect(img, px + 5, py - 24, px + 8, py, _rgb(COLOURS["note"]))
@@ -441,6 +449,23 @@ class Simulator:
         to = self.fish + step if 0.03 < self.fish + step < 0.97 else self.fish - step
         self.tween, self.moved = [self.fish, max(0.03, min(0.97, to)), self.t, self.rng.uniform(1.3, 3.5) * self.calm], self.t
 
+    def _could(self, x, seconds):
+        """Can the bar still get to x, if it goes there at full speed from a moment after x shows up?"""
+        t, ends = max(0.0, seconds - self.delay - 0.08), []
+        for a in (self.push, -self.fall):
+            pos, vel = self.pos, self.vel
+            for _ in range(int(t / 0.02)):
+                vel = max(-1.6, min(1.6, vel + a * 0.02))
+                pos += vel * 0.02
+                if not self.width / 2 <= pos <= 1 - self.width / 2:
+                    pos, vel = min(max(pos, self.width / 2), 1 - self.width / 2), 0.0
+            ends.append(pos)
+        return ends[1] - self.width / 2 <= x <= ends[0] + self.width / 2
+
+    def _tally(self, could, hit):
+        self.possible += could
+        self.got += could and hit
+
     def _song(self, dt):
         if self.t >= self.next_item:
             for lane in self.rng.sample(range(4), 1 if self.rng.random() < 0.85 else 2):
@@ -515,16 +540,23 @@ class Simulator:
                 self.tween = [self.fish, self.fish, self.t, 1.0]
         on = abs(self.fish - self.pos) <= half
         self.history.append(on)
-        self.progress += (0.12 if on else -0.12) * dt * (0.6 if self.aria or self.parry or self.harpoons or self.metronome else 1)
+        away = -0.127 if self.aria else -0.072 if self.parry or self.harpoons or self.metronome else -0.12      # Pinion's Aria: measured on video
+        self.progress += (away if not on else 0.072 if self.aria or self.parry or self.harpoons or self.metronome else 0.12) * dt
         if self.items_on:
             if self.t >= self.next_item:
-                self.items.append([self.rng.uniform(0.06, 0.94), 0.0])
-                self.next_item = self.t + self.rng.uniform(0.8, 1.6)
+                self.items.append([self.rng.uniform(0.06, 0.94), 0.0, self.drift * self.rng.choice((-1, 1)) if self.drift else 0.0, ITEMS[self.rng.randrange(self.item_colours)], None])
+                n = self.items[-1]
+                n[4] = self._could(n[0], (0.838 - FROM) / self.item_speed) or bool(self.drift)
+                self.next_item = self.t + self.rng.uniform(*self.item_gap)
             for n in self.items:
-                n[1] += 0.6 * dt
+                n[1] += self.item_speed / (0.838 - FROM) * dt
+                n[0] += n[2] * dt
+                if not 0.05 < n[0] < 0.95 or (self.drift and self.rng.random() < 0.5 * dt):
+                    n[0], n[2] = min(0.95, max(0.05, n[0])), -n[2]        # turns around, at the ends and now and then in between
             for n in [n for n in self.items if n[1] >= 1]:
                 self.items.remove(n)
                 touched = abs(n[0] - self.pos) <= half
+                self._tally(n[4], touched != self.rocks)
                 self.hits += touched != self.rocks
                 self.misses += touched == self.rocks
                 self.progress += (-0.08 if self.rocks else 0.03) if touched else 0
@@ -550,17 +582,19 @@ class Simulator:
                     self.misses += 1
         if self.aria:
             if self.t >= self.next_note:
-                self.notes.append([self.rng.uniform(0.08, 0.92), 0.0])
-                self.gap = max(1.0, self.gap - 0.12)
+                x = self.rng.uniform(0.08, 0.92)
+                self.notes.append([x, 0.0, self._could(x, (0.838 - FROM) / self.note_speed)])
+                self.gap = self.note_gap or max(1.0, self.gap - 0.12)
                 self.next_note = self.t + self.gap
             for n in self.notes:
-                n[1] += 0.62 * dt
+                n[1] += self.note_speed / (0.838 - FROM) * dt
             for n in [n for n in self.notes if n[1] >= 1]:
                 self.notes.remove(n)
+                self._tally(n[2], abs(n[0] - self.pos) <= half)
                 if abs(n[0] - self.pos) <= half:
                     self.hits += 1; self.run += 1; self.progress += 0.03
                 else:
-                    self.misses += 1; self.run = 0; self.progress -= 0.10
+                    self.misses += 1; self.run = 0; self.progress -= self.note_miss; self.missed_at = self.t
         if self.progress >= 1 or self.progress <= 0:
             self.caught += self.progress >= 1
             self.lost += self.progress <= 0

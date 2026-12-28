@@ -54,7 +54,7 @@ def test_aria_catches_notes_and_fish(seed):
 def test_aria_beats_normal_on_notes():
     _, aria, _ = play("pinions_aria", seed=9)
     mode = MODES["pinions_aria"]
-    _, fish_only, _ = play("pinions_aria", seed=9, note_priority="fish", resonance=False)
+    _, fish_only, _ = play("pinions_aria", seed=9, reach="fish", resonance=False)
     r = lambda s: s.hits / (s.hits + s.misses)
     print(r(aria), r(fish_only))
     assert r(aria) > r(fish_only) + 0.1

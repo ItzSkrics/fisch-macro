@@ -1,8 +1,8 @@
 // Small drawings of each rod's minigame. Every one is the same reel bar plus the thing that makes the rod special.
 export function kindOf(m) {
   const has = (k) => m.settings.some((s) => s.key === k);
-  return m.id === "normal" ? "plain" : m.music ? "lanes" : has("note_priority") ? "notes" : has("parry_button") ? "spot" : has("beat_button") ? "beat"
-    : m.id === "halibut_harpoon" ? "marks" : m.id === "meteoric" ? "dodge" : has("press_every") ? "burst" : has("hold_time") ? "charge" : has("fish_margin") ? "items" : "clicks";
+  return m.id === "normal" ? "plain" : m.music ? "lanes" : m.id === "pinions_aria" ? "notes" : has("parry_button") ? "spot" : has("beat_button") ? "beat"
+    : m.id === "halibut_harpoon" ? "marks" : m.id === "meteoric" ? "dodge" : has("press_every") ? "burst" : has("hold_time") ? "charge" : has("reach") ? "items" : "clicks";
 }
 
 const note = (x, y, c = "") => `<g class="fall ${c}" transform="translate(${x} ${y})"><g><ellipse cx="0" cy="0" rx="6" ry="4.5" transform="rotate(-20)"/><path d="M5 -1V-17" class="ln"/></g></g>`;

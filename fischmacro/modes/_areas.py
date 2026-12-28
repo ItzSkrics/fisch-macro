@@ -13,7 +13,9 @@ class AreaReeler(Reeler):
     """
     area = ""                      # settings key of the extra area
     teaches = ()                   # colour keys that can be learned
+    also = ()                      # what else is learned along with them
     teacher = None                 # function(frames, times) -> {key: colour}
+    guesses = False                # it can already see them without having learned them
     thing = ""                     # what the user calls it
 
     def __init__(self, mode, settings):
@@ -43,7 +45,7 @@ class AreaReeler(Reeler):
         extra = self.crop(image, s[self.area])
         if self.watcher:
             self.watcher.add(extra, now)
-        if all(s[k] for k in self.teaches):
+        if self.guesses or all(s[k] for k in self.teaches):
             self.read_area(extra, s, now)
         return self.read_track(self.crop(image, s["reel"]), s)
 
@@ -55,7 +57,8 @@ class AreaReeler(Reeler):
             return False
         self.watcher = None
         ctx.learn(self.mode.id, found)
-        ctx.log("success", f"Learned what the {self.thing} look like: {', '.join(found.values())}.")
+        named = [v for v in found.values() if isinstance(v, str)] + list(found.get("more", ()))
+        ctx.log("success", f"Learned what the {self.thing} look like: {', '.join(named)}.")
         return True
 
     def act(self, ctx, bar, now):
@@ -80,7 +83,7 @@ class AreaReeler(Reeler):
             ctx.blind = 0 if self.sightings else ctx.blind + 1
             if ctx.blind >= 3:
                 ctx.blind = 0
-                ctx.forget(self.mode.id, self.teaches)
+                ctx.forget(self.mode.id, (*self.teaches, *self.also))
                 ctx.log("warning", f"No {self.thing} seen for three catches, so it will learn them again.")
 
     @staticmethod

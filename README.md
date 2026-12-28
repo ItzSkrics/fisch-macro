@@ -59,8 +59,7 @@ minigames; the others from the Fisch wiki and guides. All of them were only test
 | What you see | Try |
 | --- | --- |
 | Reeling got worse, or you changed rod | Forget what it learned |
-| Notes missed by a hair | Raise Early arrival |
-| Fish lost while going for notes | Lower Early arrival, or choose Stay on fish |
+| Fish lost while going for notes or items | Choose Stay on fish |
 | Shaking is slow, or SHAKE isn't clicked | Set Shake method to Press Enter |
 | Nothing is found | Close Roblox's console (F9), then Forget what it learned |
 
@@ -78,7 +77,8 @@ settings, calibration and profiles. Add its rods to `rods.py`. `normal.py` is th
 | `vision.py`, `shapes.py`, `skins.py`, `locate.py` | Pixels in, positions out |
 | `learn.py` | Learning what notes and items look like |
 | `lanes.py` | Tranquility: the rings, the falling notes, when to press |
-| `control.py`, `notes.py` | When to hold the mouse; which note to go for |
+| `control.py` | When to hold the mouse |
+| `targets.py` | Following every note, item and mark at once, and planning the bar for all of them |
 | `fishing.py` | The cast, shake, reel loop |
 | `engine.py` | Running, pausing, stopping, errors |
 | `castmeter.py` | Finding the cast meter and letting go in the green |

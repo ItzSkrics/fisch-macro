@@ -1,34 +1,63 @@
 """Rods that drop things to catch, or to stay away from, while reeling."""
-from ..harpoons import MarkTracker, best_target
-from ..learn import learn_items
-from ..schema import ColorDef, RegionDef, Setting as S
-from ._areas import AreaReeler
+from ..learn import Watcher, learn_items
+from ..schema import ColorDef, RegionDef, rgb
+from ._targets import TargetReeler, reach_setting
 from ..vision import find_notes
 from .base import COLOURS, REEL_REGION, SHAKE_REGION, FishingMode, fishing_settings
 
 
-class CollectReeler(AreaReeler):
+class CollectReeler(TargetReeler):
     area, teaches, teacher = "notes_area", ("item",), learn_items
+    also = ("item_alt", "more", "looks")
+    marks = True                   # some may lie there instead of falling
+    KEEP_WATCHING = 4              # catches during which it looks out for more colours
 
     def __init__(self, mode, settings):
         super().__init__(mode, settings)
         self.thing = mode.thing
-        self.tracker, self.gone = MarkTracker(), []
+        if mode.avoid:
+            self.sign, self.worth = -1, 0.3
 
-    def read_area(self, image, s, now):
-        xs = [self.to_track(b.x) for b in find_notes(image, self.colours(s, "item", "item_alt"), s["tolerance"])]
-        self.sightings += len(xs)
-        self.gone += self.tracker.update([x for x in xs if 0 <= x <= 1], now)
+    more = ()
 
-    def target(self, reel, bar, now, stats):
-        for x in self.gone:
-            touched = abs(x - bar.pos) <= bar.width / 2
-            stats["good" if touched != self.mode.avoid else "bad"] += 1
-        self.gone = []
-        return best_target(reel.fish, self.tracker.marks, bar.width, self.settings()["fish_margin"] / 100, now, self.mode.avoid)
+    def spots(self, image, s):
+        colours = [*self.colours(s, "item", "item_alt"), *map(rgb, self.more)]
+        return [(self.to_track(b.x), b.y + b.h / 2) for b in find_notes(image, colours, s["tolerance"])]
 
-    def live(self):
-        return {"marks": [round(m[0], 3) for m in self.tracker.marks[:40]]}
+    def act(self, ctx, bar, now):
+        if not self.known:
+            known = ctx.learned(self.mode.id)
+            self.more = [c for c in known.get("more") or [] if rgb(c)]
+            if self.watcher is None and self.settings()["auto_find"] and known.get("item") and known.get("looks", 0) < self.KEEP_WATCHING:
+                self.watcher = Watcher()
+        super().act(ctx, bar, now)
+
+    def keep(self, ctx, found):
+        """Colours add up: a presents rod may drop its blue ones only later."""
+        if not found:
+            return False
+        known = ctx.learned(self.mode.id)
+        have = [c for c in (known.get("item"), known.get("item_alt"), *(known.get("more") or [])) if c]
+        near = lambda a, b: max(abs(x - y) for x, y in zip(rgb(a), rgb(b))) < 30
+        new = [c for c in (found.get("item"), found.get("item_alt"), *found.get("more", ())) if c and not any(near(c, h) for h in have)]
+        if have and "more" not in found:
+            return False                   # only what falls may be added to something already known
+        self.watcher.found = {}
+        if new:
+            every = (have + new)[:8]
+            ctx.learn(self.mode.id, {"item": every[0], **({"item_alt": every[1]} if len(every) > 1 else {}), "more": every[2:]})
+            self.more = every[2:]
+            ctx.log("success", f"Learned what the {self.thing} look like: {', '.join(new)}.")
+        return True
+
+    def finish(self, ctx, seconds):
+        super().finish(ctx, seconds)
+        known = ctx.learned(self.mode.id)
+        if known.get("item") and seconds > 4 and known.get("looks", 0) < self.KEEP_WATCHING:
+            ctx.learn(self.mode.id, {"looks": known.get("looks", 0) + 1})
+
+    def count(self, hit, x, reel, bar, stats):
+        stats["good" if hit != self.mode.avoid else "bad"] += 1
 
 
 class CollectMode(FishingMode):
@@ -38,12 +67,9 @@ class CollectMode(FishingMode):
     icon = "gift"
     reeler = CollectReeler
     simulation = {"items": True, "width": 0.45}
-    settings = fishing_settings(damping=160) + [
-        S("fish_margin", "Fish safety", "How far the fish must stay from the bar's edges. Lower reaches more items, higher is safer for the fish.",
-          "number", 30, "Items", 10, 100, 1, "%"),
-    ]
+    settings = fishing_settings(damping=160) + [reach_setting("items", "Items")]
     regions = [REEL_REGION, RegionDef("notes_area", "Items area", "From where the items appear down to the top edge of the reel bar.",
-                                      (0.3010, 0.4500, 0.6990, 0.8360)), SHAKE_REGION]
+                                      (0.3010, 0.2600, 0.6990, 0.8360)), SHAKE_REGION]
     colours = COLOURS[:3] + [ColorDef("item", "Item", "The main colour of the items. Learned by itself.", None, required=False),
                              ColorDef("item_alt", "Second item colour", "Only when items come in two colours.", None, required=False)] + COLOURS[3:]
     stats = FishingMode.stats + (("good", "Items caught"), ("bad", "Items missed"))

@@ -60,7 +60,7 @@ def _by_colour(blobs):
                 break
         else:
             groups.append([b[5].copy(), [b]])
-    return sorted(groups, key=lambda g: -len(g[1]))[:12]
+    return sorted(groups, key=lambda g: -len(g[1]))[:30]
 
 
 def _tracks(blobs, times, dx, dy):
@@ -84,18 +84,31 @@ def _tracks(blobs, times, dx, dy):
     return done + open_
 
 
+def _fall_speed(tr, times, least, perfect=False):
+    """Speed of something that really falls: steadily, over a good part of the area, and without changing its shape."""
+    if len(tr) < 5 or tr[-1][2] - tr[0][2] < least:
+        return None
+    t, y = np.array([times[b[0]] for b in tr]), np.array([b[2] for b in tr])
+    inner = [b for b in tr if b[2] - b[4] > 0.02 and b[2] < 0.97] or tr        # at the ends of the area it is cut off
+    wide, high = np.array([b[3] for b in inner]), np.array([b[4] for b in inner])
+    if wide.std() > 0.25 * wide.mean() or high.std() > 0.3 * high.mean():
+        return None
+    speed, start = np.polyfit(t, y, 1)
+    off = ((y - speed * t - start) ** 2).sum() / ((y - y.mean()) ** 2).sum()
+    if perfect:                            # so clean that it needs no second one
+        return off < 0.002 and len(tr) >= 11 and y[-1] - y[0] > 0.55 and wide.std() < 0.12 * wide.mean()
+    return speed if off < 0.03 else None
+
+
 def learn_notes(frames, times):
     """Falling at a steady speed, straight down, over a good part of the area."""
     blobs, _ = moving_blobs(frames)
     best = (0, None)
     for colour, group in _by_colour(blobs):
-        falls = 0
-        for tr in _tracks([b for b in group if b[3] < 0.12], times, 0.02, (0.001, 0.3)):
-            if len(tr) < 5 or tr[-1][2] - tr[0][2] < 0.35:
-                continue
-            t, y = np.array([times[b[0]] for b in tr]), np.array([b[2] for b in tr])
-            line = np.polyval(np.polyfit(t, y, 1), t)
-            falls += ((y - line) ** 2).sum() < 0.03 * ((y - y.mean()) ** 2).sum()
+        if colour.max() < 130:
+            continue                       # notes glow
+        falls = sum((_fall_speed(tr, times, 0.35) is not None) + bool(_fall_speed(tr, times, 0.35, True))
+                    for tr in _tracks([b for b in group if b[3] < 0.12], times, 0.02, (0.001, 0.3)))
         if falls > best[0]:
             best = (falls, colour)
     return {"note": _hex(best[1])} if best[0] >= 2 else {}
@@ -106,6 +119,8 @@ def learn_marks(frames, times):
     blobs, _ = moving_blobs(frames)
     best = (0, None)
     for colour, group in _by_colour(blobs):
+        if colour.max() < 150:
+            continue                       # an exclamation mark is there to be seen
         signs = [tr for tr in _tracks([b for b in group if b[3] < 0.03], times, 0.004, (-0.02, 0.02))
                  if len(tr) >= 4 and times[tr[-1][0]] - times[tr[0][0]] < 4]
         if len(signs) < 6:
@@ -118,20 +133,41 @@ def learn_marks(frames, times):
     return {"mark": _hex(best[1])} if best[0] >= 6 else {}
 
 
+def _is_text(colour):
+    """Names over heads and all of the game's messages are white, and their letters come and go like items do."""
+    return colour.min() > 185 and np.ptp(colour) < 26
+
+
 def learn_items(frames, times):
-    """Things that fall onto the bar, or appear around it for a while. They may come in two colours."""
+    """Things that fall onto the bar. Only when nothing falls: things that appear around it for a while.
+    They may come in two colours."""
     blobs, _ = moving_blobs(frames)
-    good = []
+    falling, standing = [], []
     for colour, group in _by_colour(blobs):
         small = [b for b in group if b[3] < 0.12 and b[4] < 0.4]
-        falls = [tr for tr in _tracks(small, times, 0.025, (0.004, 0.3)) if len(tr) >= 5 and tr[-1][2] - tr[0][2] > 0.3
-                 and np.ptp([b[1] for b in tr]) < 0.05]
-        pops = [tr for tr in _tracks(small, times, 0.003, (-0.012, 0.012)) if len(tr) >= 6 and times[tr[-1][0]] - times[tr[0][0]] < 6]
-        spread = np.ptp([tr[0][1] for tr in pops]) if pops else 0
-        if len(falls) >= 2 or (len(pops) >= 4 and spread > 0.25):
-            good.append((len(falls) * 2 + len(pops), colour))
-    good.sort(key=lambda g: -g[0])
-    return dict(zip(("item", "item_alt"), (_hex(g[1]) for g in good[:2])))
+        falls = []
+        for tr in _tracks(small, times, 0.05, (0.002, 0.3)):
+            speed = _fall_speed(tr, times, 0.3)
+            if speed is not None:
+                falls += [speed] * (2 if _fall_speed(tr, times, 0.3, True) else 1)
+        if falls:
+            falling.append((len(falls), colour, falls))
+        elif not _is_text(colour):
+            pops = [tr for tr in _tracks(small, times, 0.003, (-0.012, 0.012)) if len(tr) >= 6 and times[tr[-1][0]] - times[tr[0][0]] < 6]
+            places = {round(tr[0][1] / 0.03) for tr in pops}
+            if len(places) >= 4 and np.ptp([tr[0][1] for tr in pops]) > 0.25:
+                standing.append((len(pops), colour))
+    # Two clean falls at the same speed prove it, also when each has a colour of its own.
+    speeds = [v for g in falling for v in g[2]]
+    usual = max(speeds, key=lambda v: sum(abs(v - w) < 0.25 * v for w in speeds), default=0)
+    falling = [g for g in falling if any(abs(v - usual) < 0.25 * usual for v in g[2])]
+    if sum(abs(v - usual) < 0.25 * usual for v in speeds) < 2:
+        falling = []
+    good = sorted(falling or standing, key=lambda g: -g[0])
+    found = dict(zip(("item", "item_alt"), (_hex(g[1]) for g in good[:2])))
+    if falling:
+        found["more"] = [_hex(g[1]) for g in good[2:6]]        # fruit and presents come in many colours
+    return found
 
 
 class Watcher:
@@ -162,9 +198,9 @@ class Watcher:
 
     def learn_meanwhile(self, method, now, inline=False):
         """Tries to learn in the background every few seconds, without holding up the reeling."""
-        if self.busy or len(self.frames) < 45 or now < self.next_try:
+        if self.busy or len(self.frames) < 30 or now < self.next_try:
             return
-        self.next_try, self.busy = now + 2.5, True
+        self.next_try, self.busy = now + 1.2, True
         frames, times = list(self.frames), list(self.times)
 
         def work():

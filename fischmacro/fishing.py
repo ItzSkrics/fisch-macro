@@ -468,6 +468,8 @@ def reel(ctx, mode, fresh=True):
         if watch and fresh and now - start < 1.6:
             look = watch.add(reeler.track, now)
             if look:
+                if hasattr(look, "like"):
+                    look.like(ctx.look)
                 reeler.look, ctx.look, watch = look, look, None
                 seen = reeler.read_track(reeler.track, s)
                 told = None if look.plain else look.describe()
@@ -494,7 +496,7 @@ def reel(ctx, mode, fresh=True):
                 changed = now
             ctx.mouse(hold)
             bar.pressed(hold, ctx.now())
-            bar.score(seen.fish, target, now)
+            bar.score(seen.fish, target, now, tune=not getattr(reeler, "leaving", False))
             bar.refine(now)
             reeler.act(ctx, bar, now)
             ctx.live({"fish": round(seen.fish, 4), "bar": [round(seen.left, 4), round(seen.right, 4)],

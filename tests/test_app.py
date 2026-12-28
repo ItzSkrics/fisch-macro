@@ -117,7 +117,7 @@ def test_upgrade_replaces_only_old_defaults(tmp_path):
     (tmp_path / "settings.json").write_text(json.dumps({"version": 1, "keybinds": {"start": "F6", "pause": "F7", "stop": "F8", "capture": "F9"},
         "modes": {"normal": {"values": {"bar": "#FFFFFF", "tolerance": 12, "cast_hold": 530, "reel": [.303, .835, .703, .878]}}, "pinions_aria": {"values": {"tolerance": 30}}}}))
     c = Config(load_modes(), tmp_path); v = c.values("normal")
-    assert c.notice is None and c.data["keybinds"]["capture"] == "F4" and c.data["version"] == 3
+    assert c.notice is None and c.data["keybinds"]["capture"] == "F4" and c.data["version"] == 4
     assert v["bar"] == "#F1F1F1" and v["tolerance"] == 20 and v["cast_hold"] == 530 and v["reel"][0] == .303
     assert c.values("pinions_aria")["tolerance"] == 30
 
@@ -150,12 +150,6 @@ def test_aria_needs_colours_but_halibut_does_not(tmp_path):
     with pytest.raises(MacroError, match="Roblox isn't open"): a.start()
 
 
-def test_best_target_prefers_marks_but_keeps_fish():
-    from fischmacro.harpoons import best_target
-    c = best_target(0.5, [[0.62, 0, 0], [0.64, 0, 0], [0.1, 0, 0]], 0.4, 0.35, 1)
-    assert abs(0.5 - c) <= 0.14 and 0.62 - c <= 0.19
-
-
 def test_learned_values_are_saved_checked_and_forgotten(tmp_path):
     c = Config(load_modes(), tmp_path)
     c.learn("shared", {"reel": [.31, .8, .69, .83], "bar": "#F0F0F0", "notes_area": [.31, .4, .69, .79]})
@@ -168,6 +162,18 @@ def test_learned_values_are_saved_checked_and_forgotten(tmp_path):
     assert d.effective("normal")["bar"] == "#F0F0F0" and d.values("normal")["bar"] == "#F1F1F1"
     d.set_mode_value("normal", "auto_find", False); assert d.effective("normal")["bar"] == "#F1F1F1"
     d.reset("learned", "pinions_aria"); assert d.effective("pinions_aria")["note"] is None
+
+
+def test_what_1_11_saved_wrongly_is_repaired(tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps({"version": 3, "modes": {
+        "pinions_aria": {"values": {"notes_area": [0.3010, 0.4500, 0.6990, 0.8360], "note_priority": "fish"}}, "fruitline": {"values": {"notes_area": [0.3, 0.5, 0.7, 0.8]}}},
+        "learned": {"shared": {"reel": [.298, .838, .702, .876], "notes_area": [.298, .448, .702, .833]}, "candy_cane": {"item": "#FAFAFA", "push": 0.7, "fit": 0.9}}}))
+    c = Config(load_modes(), tmp_path); e = c.effective("pinions_aria")
+    assert e["notes_area"][1] < 0.27 and e["reach"] == "fish" and c.values("pinions_aria")["notes_area"][1] == 0.26
+    assert c.values("fruitline")["notes_area"][1] == 0.5 and c.learned("candy_cane") == {"push": 0.7, "fit": 0.9}
+    c.learn("fruitline", {"item": "#5AC878", "more": ["#112233", 5], "looks": 2, "targets": {"speed": 0.8, "notice": "x", "lives": [1, "a", 99], "fell": 4}})
+    d = Config(load_modes(), tmp_path).learned("fruitline")
+    assert d["more"] == ["#112233"] and d["looks"] == 2 and d["targets"]["speed"] == 0.8 and d["targets"]["lives"] == [1] and d["targets"]["notice"] == 0.8
 
 
 def test_marking_by_hand_switches_to_own_calibration(tmp_path):
@@ -304,6 +310,6 @@ def test_casting_settings_count_for_every_mode(tmp_path):
         slot["values"]["shake_method"] = "navigation" if m == "normal" else "click"
     (tmp_path / "settings.json").write_text(j.dumps(old), "utf-8")
     c = Config(load_modes(), tmp_path)
-    assert c.data["version"] == 3 and c.values("lullaby")["shake_method"] == "navigation"
+    assert c.data["version"] == 4 and c.values("lullaby")["shake_method"] == "navigation"
     c.set_mode_value("lullaby", "shake_method", "click")
     assert Config(load_modes(), tmp_path).values("normal")["shake_method"] == "click"

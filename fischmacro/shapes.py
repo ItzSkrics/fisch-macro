@@ -160,7 +160,7 @@ class Shape:
     def __init__(self, bar, fish, thick, width):
         self.bar, self.fish, self.thick, self.width = bar, fish, thick, width        # bar: colours along it, 0 to 1
         # How the bar looks while the fish isn't on it. The usual one is known, others are learned when they are seen.
-        self.off = np.tile(np.float32((110, 22, 26)), (len(bar), 1)) if bar.min() >= 215 else None
+        self.offs = [np.tile(np.float32((110, 22, 26)), (len(bar), 1))] if bar.min() >= 215 else []
         self.last_fish, self.last_left = 0.5, 0.5 - width / 2
         self.change, self.strange = (0.0, 0), []
         self.missing = 0
@@ -279,7 +279,7 @@ class Shape:
         left, cost = self._fit(line, skip, self.bar)
         if cost > 17:                      # it may have changed its colour because the fish isn't on it
             other = None
-            for bar in ([self.off] if self.off is not None else []) + [self.bar * k for k in (0.8, 0.65, 0.45)]:
+            for bar in self.offs + [self.bar * k for k in (0.8, 0.65, 0.45)]:
                 a, c = self._fit(line, skip, bar, self.last_left)
                 if other is None or c < other[1]:
                     other = (a, c)
@@ -287,6 +287,13 @@ class Shape:
                 left, cost = other
             elif cost > 24:
                 left, cost = self._by_edges(line, skip)
+        reach = 0.07 + 0.03 * self.missing
+        if abs(left / n - self.last_left) > reach and self.missing < 8:
+            # A bar can't jump. If there still are two ends where it just was, it only changed its colour, and what fits
+            # better somewhere else is a piece of the track.
+            here = self._by_edges(line, skip, reach + 0.02)
+            if here[1] < 24:
+                left, cost = here
         if cost > 24:
             self.missing += 1
             out.fish = out.fish if self.missing < 12 else None
@@ -312,7 +319,12 @@ class Shape:
             self.last_fish = out.fish
         return out
 
-    def _by_edges(self, line, skip):
+    def like(self, other):
+        """The same skin again: takes over how it looks without the fish, which can't be seen at the start of a reel."""
+        if isinstance(other, Shape) and other.offs and np.abs(self.bar - other.bar).max(axis=1).mean() < 20:
+            self.offs = list(other.offs)
+
+    def _by_edges(self, line, skip, within=None):
         """The bar has a colour never seen before: find it by its two ends, then remember this look as well."""
         n, w = len(line), self.width * len(line)
         d = max(2, n // 350)
@@ -326,14 +338,18 @@ class Shape:
         a, b = step[:n - W], step[W:n]
         ha, hb = hidden[:n - W], hidden[W:n]
         both = np.where(ha & ~hb, b * 0.8, np.where(hb & ~ha, a * 0.8, np.minimum(a, b)))
-        both = both - 60 * np.abs(np.arange(len(both)) / n - self.last_left)
+        away = np.abs(np.arange(len(both)) / n - self.last_left)
+        both = both - 60 * away
+        if within is not None:
+            both[away > within] = -1
         i = int(both.argmax())
         if both[i] < 16:
             self.strange = []
             return 0.0, 99.0
         self.strange.append(self._cut(line, i, W))
         if len(self.strange) >= 6:
-            self.off, self.strange = np.median(self.strange, axis=0), []
+            look, self.strange = np.float32(np.median(self.strange, axis=0)), []
+            self.offs = [o for o in self.offs if np.abs(o - look).max(axis=1).mean() > 14][-3:] + [look]
         return float(i), 10.0
 
     def _cut(self, line, a, w):
