@@ -4,7 +4,7 @@ Casts, shakes and reels in Fisch by looking at the screen. It only takes screens
 mouse and key input. It never reads game memory. Macros can still break Roblox's or Fisch's rules: use at your own risk.
 
 ## Start (Windows)
-1. Press the green **Code** button on this page, then **Download ZIP**.
+1. Download **[FischMacro.zip](https://github.com/ItzSkrics/fisch-macro/releases/latest/download/FischMacro.zip)**. All versions are under [Releases](https://github.com/ItzSkrics/fisch-macro/releases).
 2. Right-click the ZIP, choose **Extract All** and put the folder somewhere permanent.
 3. Install [Python](https://www.python.org/downloads/) 3.10 or newer (3.13 recommended) if you don't have it. Tick **Add python.exe to PATH**.
 4. Double-click **Start Fisch Macro.bat**. The first start downloads three small packages.
