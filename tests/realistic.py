@@ -28,15 +28,16 @@ def backdrop(kind, W, H, seed=1):
 
 
 class RealSim(Simulator):
-    def __init__(self, clock, rod="normal", scene="day", size=(1920, 1080), image=None, sway=1.0, **options):
+    def __init__(self, clock, rod="normal", scene="day", size=(1920, 1080), image=None, sway=1.0, slides=True, **options):
         self.W, self.H = size
         super().__init__(clock, **{"width": 0.45, "push": 1.41, "measured": True, **options})
         self.W, self.H = size
-        self.rod, self.sway = rod, sway
+        self.rod, self.sway, self.slides = rod, sway, slides
         self.back = image if image is not None else backdrop(scene, *size)
         self.L = 0.4042 * self.W
         self.k = self.L / 1035                                   # one pixel of the screenshot at 2560 wide
         self.x0, self.y = (self.W - self.L) / 2, 0.8591 * self.H
+        self.rest = self.y                                       # where it ends up after sliding in from below
 
     def _scene(self, img):
         ox, oy = self.origin
@@ -59,7 +60,14 @@ class RealSim(Simulator):
             if self.state == "shake":
                 self._draw_shake(img)
             elif self.state == "reel":
+                self.y = self.rest + 0.30 * self.H * math.exp(-7.1 * (self.t - self.hooked)) * self.slides
                 self._draw_reel(img)
+            elif self.slides and self.t - self.landed_at < 0.35:     # it slides out of the picture again
+                self.y = self.rest + 0.30 * self.H * ((self.t - self.landed_at) / 0.35) ** 2
+                self._draw_reel(img)
+            elif self.slides and self.t - self.landed_at < 4:        # what you caught is written right where the bar was
+                for i, c in enumerate(((235, 235, 235), (200, 130, 240), (235, 235, 235))):
+                    self._text(img, (0.39 + 0.12 * i) * self.W, 0.853 * self.H, 0.11 * self.W, 0.02 * self.H, 13, c)
             return img
 
     def across(self, img, a, b, c, d, stops, alpha=1.0):
@@ -86,8 +94,16 @@ class RealSim(Simulator):
             self.blend(img, x0, y - 21 * k, x0 + L, y + 21 * k, (48, 42, 60), 0.92)
             self.across(img, l, T, r, B, [(250, 212, 200), (250, 235, 192), (222, 246, 214), (210, 240, 244)])
             self._star(img, at(self.pos), y, 24 * k)
-            self.blend(img, f - 11 * k, y - 40 * k, f + 11 * k, y + 38 * k, (90, 88, 96), 0.55)
-            self._rect(img, f - 5.5 * k, y - 38 * k, f + 5.5 * k, y + 36 * k, (22, 20, 24))
+            if self.t % 4 < 1.6 and self.t - self.hooked > 2:    # drops around the middle of the bar, from an enchantment
+                for i in range(-4, 5):
+                    for up in (-1, 1):
+                        c = at(self.pos) + i * 27 * k
+                        self._rect(img, c - 9 * k, y + up * 24 * k - 15 * k, c + 9 * k, y + up * 24 * k + 15 * k, (150, 160, 175))
+                        self._rect(img, c - 7 * k, y + up * 24 * k - 13 * k, c + 7 * k, y + up * 24 * k + 13 * k, (238, 246, 250))
+            for wide, much in ((19, 0.22), (15, 0.25), (11, 0.35), (8, 0.35)):                    # a soft dark glow
+                self.blend(img, f - wide * k, y - 41 * k, f + wide * k, y + 38 * k, (70, 66, 60), much)
+            self._rect(img, f - 5.5 * k, y - 38 * k, f + 5.5 * k, y + 36 * k, (38, 33, 40))
+            self._circle(img, f, y - 96 * k, 13 * k, (246, 246, 255), (255, 255, 255))            # the white light above it
             fill, empty = [(250, 212, 200), (250, 235, 192), (222, 246, 214)], ((52, 46, 62), 0.95)
         elif self.rod == "aria":
             self.blend(img, x0, y - 21 * k, x0 + L, y + 21 * k, (208, 198, 222), 0.78)
@@ -147,7 +163,7 @@ class RealSim(Simulator):
                 self._rect(img, cx - half, y, cx + half, y + 1, (28, 24, 28))
 
 
-ROD = {"lullaby": ("lullaby", {"sections": (0.1125, 0.5, 0.8875), "section": 0.053, "width": 0.55}), "pinions_aria": ("aria", {"width": 0.36})}
+ROD = {"lullaby": ("lullaby", {"width": 0.58}), "pinions_aria": ("aria", {"width": 0.36})}
 
 
 def play(mode_id, scene="day", seconds=100, seed=1, frame=1 / 60, sim=None, rod=None, delay=0.05, **changes):
@@ -157,8 +173,6 @@ def play(mode_id, scene="day", seconds=100, seed=1, frame=1 / 60, sim=None, rod=
     clock, mode = FrameClock(frame), load_modes()[mode_id]
     look, more = ROD.get(mode_id, ("normal", {}))
     options = {**mode.simulation, **more, **(sim or {})}
-    if options.get("metronome") is False:
-        options.pop("sections", None)
     game = RealSim(clock, rod=rod or look, scene=scene, seed=seed, delay=delay, **options)
     grab = game.grab
     game.grab = lambda region: (clock.sleep(frame), grab(region))[1]

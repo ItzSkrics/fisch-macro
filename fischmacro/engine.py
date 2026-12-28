@@ -28,6 +28,10 @@ class Context:
         self.unseen = 0                    # casts in a row whose meter could not be seen
         self.found = None                  # window size the reel bar was found at, this run
         self.searched = -9.0
+        self.unframed = None
+        self.placed = -9.0                 # when the reel bar was last measured
+        self.empty = 0                     # casts in a row without a reel
+        self.outline = 0                   # how much of the reel's outline can always be seen, see shapes.framed
         self.tuner = None
         self.blind = 0
         self.look = None                   # how the reel bar looked last time, see skins.py
@@ -126,6 +130,16 @@ class Context:
 
     def learned(self, key):
         return self.memory.learned(key)
+
+    @property
+    def aspect(self):
+        width, height = self.backend.size()
+        return width / height
+
+    @property
+    def sure(self):
+        """The place of the reel bar was proven by a whole reel, in a window of this size."""
+        return self.learned("shared").get("window") == list(self.backend.size())
 
     def learn(self, key, values):
         self.memory.learn(key, values)

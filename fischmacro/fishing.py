@@ -10,7 +10,7 @@ from .control import BarController
 from .prompt import find_button
 from .locate import SEARCH, Layout, locate, progress_area, read_progress, reel_from_progress
 from .schema import rgb
-from .shapes import locate_mirrored
+from .shapes import frame_area, framed, locate_mirrored
 from .skins import Watch, learn_look
 from .vision import find_reel, find_shake, static_mask
 
@@ -24,21 +24,26 @@ class Interrupted(Exception):
 
 
 def fish_forever(ctx, mode):
-    failed, real, after_catch = 0, True, False
+    failed, real, after_catch, resumed = 0, True, False, 0
     while True:
         try:
             ctx.check()
             game = {}
             # What looked like a reel a moment ago but wasn't one must not keep the rod from being cast.
             fresh = not real or not reel_visible(ctx, mode)
-            real = True
+            again, real = real is None and resumed < 3, True
             if fresh:
-                cast(ctx, mode)
+                if again:                          # lost sight of it right away: the line is most likely still in the water
+                    resumed += 1
+                    ctx.trace("reel lost at once, looking again without casting")
+                else:
+                    resumed = 0
+                    cast(ctx, mode)
                 if not shake(ctx, mode, game):
                     failed += 1
                     s = ctx.settings()
                     if after_catch:                # the game may not have been ready yet, so give it longer next time
-                        ctx.rest = min(3.0, ctx.rest + 0.6)
+                        ctx.rest = min(1.8, ctx.rest + 0.6)
                     after_catch = False
                     if failed >= s["max_failed"]:
                         raise MacroError(f"{failed} {'cast' if failed == 1 else 'casts in a row'} got no bite. Check that your rod is out and you face the water, "
@@ -47,11 +52,16 @@ def fish_forever(ctx, mode):
                         ctx.key(s["rod_slot"])
                         ctx.sleep(0.6)
                     continue
+                elif after_catch:
+                    ctx.rest = max(0.0, ctx.rest - 0.1)
             failed, after_catch = 0, True
             if game.get("found"):
                 mode.play(ctx, mode, game["found"])
             else:
                 real = reel(ctx, mode, fresh)
+                if real is None:
+                    after_catch = False
+                    continue
             ctx.phase("Waiting to cast")
             ctx.sleep(ctx.settings()["recast_delay"] / 1000 + ctx.rest)
         except Interrupted:
@@ -60,6 +70,7 @@ def fish_forever(ctx, mode):
 
 def reel_visible(ctx, mode, tally=None, watch=None):
     reeler = mode.reeler(mode, ctx.settings)
+    reeler.aspect = ctx.aspect
     # Two frames in a row, so a single odd frame can't start a reel.
     for _ in range(2):
         seen = reeler.read(ctx.grab(reeler.region()), ctx.now())
@@ -69,14 +80,35 @@ def reel_visible(ctx, mode, tally=None, watch=None):
                 if look:
                     ctx.look = look                # a recoloured bar: it can only be recognised by its shape
                     return True
-                if ctx.now() - ctx.searched > (0.35 if ctx.found != ctx.backend.size() else 2.5) and find_layout(ctx):
+                known = ctx.found == ctx.backend.size() or ctx.sure
+                if ctx.now() - ctx.searched > (2.5 if known else 0.35) and find_layout(ctx):
                     return True
             if tally is not None:
                 tally["fish"] += seen.fish is not None
                 tally["bar"] += seen.left is not None
             return False
         ctx.sleep(0.015)
+    if not ctx.settings()["auto_find"] or on_screen(ctx) >= max(1, ctx.outline):
+        ctx.unframed = None
+        return True
+    if ctx.outline:
+        return False                       # this rod's reels have a clear outline, so without one it isn't a reel
+    # Something reads like a reel, but its outline isn't there: text or scenery. Only believed when it stays.
+    ctx.unframed = ctx.unframed or ctx.now()
+    if ctx.now() - ctx.unframed < 1.2:
+        return False
+    ctx.unframed = None
     return True
+
+
+def on_screen(ctx):
+    """Is the outline of the reel display there? Works even while the fish or the bar can't be read."""
+    reel = ctx.settings()["reel"]
+    return outline_at(ctx, reel)
+
+
+def outline_at(ctx, reel):
+    return framed(ctx.grab(frame_area(reel, ctx.aspect)), reel, ctx.aspect)
 
 
 def cast(ctx, mode):
@@ -148,7 +180,7 @@ class Prompts:
         """How long to wait for a button before deciding that the line isn't in the water."""
         if self.ctx.buttons or self.ctx.wait:
             # With Enter most buttons are gone before they can be seen, so not seeing one means less.
-            return min(limit, max(8.0 if clicking else 14.0, 2 * self.ctx.wait + 3))
+            return min(limit, max(7.0 if clicking else 9.0, 2 * self.ctx.wait + 3))
         return min(limit, 15.0 if clicking else limit)
 
     def ignored(self, s):
@@ -283,6 +315,7 @@ def _shake(ctx, mode, game, enter):
         ctx.sleep(ENTER_EVERY if enter.on else s["shake_interval"] / 1000)
     prompts.nothing()
     ctx.missed()
+    ctx.empty += 1
     ctx.log("warning", f"No bite after {ctx.now() - start:.0f} seconds, so the line is probably not in the water. Casting again.")
     if tally["fish"] > 20 and not ctx.settings()["auto_find"]:
         ctx.log("warning", "The fish line was visible but your bar wasn't. Pick the colour of Your bar again in Calibration.")
@@ -298,17 +331,69 @@ def find_layout(ctx):
     found = locate(screen)
     if found is None:                      # another skin, or something bright behind it: go by shape and progress bar
         for place in [Layout(box, None, None) for box in locate_mirrored(screen, SEARCH)] + [reel_from_progress(screen)]:
-            if place and _is_reel(ctx, place):
+            if place and _fits(ctx, place) and outlined(ctx, place) and _is_reel(ctx, place):
                 found = place
                 break
-        if found is None:
-            return None
+    if found is not None:
+        found = _settled(ctx, found)
+    if found is None or not _fits(ctx, found, True) or not outlined(ctx, found):
+        return None
+    ctx.empty, ctx.placed = 0, ctx.now()
     first = not ctx.found
     ctx.found = ctx.backend.size()
-    ctx.learn("shared", found.values())
+    ctx.learn("shared", {**found.values(), "window": None})           # proven by the first reel that goes well with it
     if first:
         ctx.log("success", "Found your reel bar automatically.")
     return found
+
+
+def _settled(ctx, place):
+    """The display slides up from below for more than half a second. Waits until it stands still, then says where.
+    None when it goes away instead."""
+    start, lost, still = ctx.now(), 0, 0
+    wide = place.reel[2] - place.reel[0]
+    while ctx.now() - start < 1.5:
+        ctx.sleep(0.03)
+        screen = ctx.grab(SEARCH)
+        here = locate(screen)
+        options = [here] if here else []
+        options += [Layout(box, None, None) for box in locate_mirrored(screen, SEARCH)]
+        options = [o for o in options if abs(o.reel[2] - o.reel[0] - wide) < wide * 0.02]
+        if not options:
+            lost += 1
+            if lost > 6:                   # seen once, but never as part of a whole display
+                return place if start_is_plain(ctx, place) else None
+            continue
+        near = min(options, key=lambda o: abs(o.reel[1] - place.reel[1]))
+        moved = abs(near.reel[1] - place.reel[1])
+        lost, place = 0, near
+        still = still + 1 if moved < 0.0012 else 0
+        if still >= 3:
+            break
+    ctx.searched = ctx.now()
+    return place
+
+
+def _fits(ctx, place, stands=False):
+    """Is it as large as a reel bar, and once it stands still, also in the right place? The one that was already used for a
+    whole reel says exactly how it has to be. Before that: on every picture and video so far it was 40% of the window
+    wide and near its bottom. Only after two casts without a reel is something else accepted, if it has a full outline."""
+    x0, y0, x1, y1 = place.reel
+    if ctx.sure:
+        reel = ctx.settings()["reel"]
+        return abs((x1 - x0) / (reel[2] - reel[0]) - 1) < 0.03 and (not stands or abs(y0 + y1 - reel[1] - reel[3]) < 0.03)
+    usual = 0.375 < x1 - x0 < 0.435 and (not stands or 0.80 < (y0 + y1) / 2 < 0.92)
+    return usual or (ctx.empty >= 2 and (not stands or outline_at(ctx, place.reel) == 2))
+
+
+def outlined(ctx, place):
+    """Has this place as much of an outline as the reels before it had?"""
+    return not ctx.outline or outline_at(ctx, place.reel) >= ctx.outline
+
+
+def start_is_plain(ctx, place):
+    """Some skins hide the ends of the track. Then the bar and the fish themselves have to be readable."""
+    return _is_reel(ctx, place)
 
 
 def _is_reel(ctx, place):
@@ -317,6 +402,8 @@ def _is_reel(ctx, place):
     for _ in range(3):
         strips.append(ctx.grab(place.reel).copy())
         ctx.sleep(0.03)
+    if any(q.shape != strips[0].shape for q in strips):                # the window was just resized
+        return False
     look = learn_look(strips)
     if look is not None:
         ctx.look = look
@@ -349,6 +436,7 @@ def reel(ctx, mode, fresh=True):
     ctx.phase("Reeling")
     s = ctx.settings()
     reeler = mode.reeler(mode, ctx.settings)
+    reeler.aspect = ctx.aspect
     reeler.fresh = fresh
     if s["auto_tune"]:
         bar = AutoController(ctx.learned(mode.id), ctx.tuner, fresh)
@@ -361,7 +449,10 @@ def reel(ctx, mode, fresh=True):
     if s["auto_find"]:
         reeler.look = ctx.look                     # as it was a moment ago; read anew while the bar is locked
     frozen = Frozen(start)
-    checked, progress, read_at = not s["auto_find"], None, 0.0
+    settled = ctx.sure or start - ctx.placed < 2
+    checked, progress, read_at = not s["auto_find"] or settled, None, 0.0
+    outline, looked, gone, checks = 0, start, 0, s["auto_find"]        # is the display itself still on screen?
+    steady, shown = 0, [0, 0, 0]
     while True:
         now = ctx.now()
         if not checked and now - start > 0.6:      # the bar slides into place first
@@ -390,7 +481,7 @@ def reel(ctx, mode, fresh=True):
         elif seen.fish is not None and bar.pos is not None and now - last_seen < 0.4:
             bar.coast(now)
             seen.left, seen.right = max(0.0, bar.pos - bar.width / 2), min(1.0, bar.pos + bar.width / 2)
-        if seen.fish is None and seen.left is not None and now - last_seen < 0.4:
+        if seen.fish is None and seen.left is not None and now - last_seen < (1.5 if outline and not gone else 0.4):
             seen.fish = last_fish
         if seen.visible:
             last_seen, last_fish = now if whole else last_seen, seen.fish
@@ -414,9 +505,19 @@ def reel(ctx, mode, fresh=True):
                 ctx.look = None
                 ctx.trace("not a reel: nothing in it moved for 8s")
                 return False
-        elif now - last_seen > s["reel_lost"] / 1000:
+        if checks and now - looked > (0.25 if whole and not gone else 0.07):
+            looked = now
+            there = on_screen(ctx)
+            shown[there] += 1
+            if now - start > 0.8:                  # what it shows nearly all the time is what this skin has
+                steady = shown[1] + shown[2]
+                outline = 2 if shown[2] > 0.9 * sum(shown) else 1 if steady > 0.8 * sum(shown) else 0
+            gone = 0 if there else gone + 1
+        if outline and gone >= 2:
+            break                                  # it left the screen, so the rod can be cast again
+        if not seen.visible and now - last_seen > (8 if outline and not gone else s["reel_lost"] / 1000):
             break
-        if s["auto_find"] and now - read_at > 0.2:
+        if s["auto_find"] and now - read_at > 0.2 and not gone:
             read_at = now
             width, height = ctx.backend.size()
             value = read_progress(ctx.grab(progress_area(s["reel"], width / height)))
@@ -427,10 +528,14 @@ def reel(ctx, mode, fresh=True):
     ctx.live(None)
     seconds = last_seen - start
     if seconds < 1:
-        return False                               # a flicker, not a catch
+        return None                                # a flicker, not a catch
     ctx.stats["on_fish"] = f"{bar.on_fish:.0%}"
     if progress is not None and not 0.3 < progress < 0.7:
         ctx.stats["caught" if progress >= 0.7 else "lost"] += 1
+    if seconds > 3 and bar.on_fish > 0.5 and steady >= 6:
+        ctx.outline = max(ctx.outline, outline)
+    if seconds > 3 and bar.on_fish > 0.5 and outline and ctx.placed > start - 3 and s["auto_find"] and not ctx.sure:
+        ctx.learn("shared", {"window": list(ctx.backend.size())})      # this place is right: no need to search again
     ctx.caught(seconds, bar.on_fish, None if progress is None or 0.3 <= progress <= 0.7 else progress > 0.7)
     learned = bar.finish()
     if learned:

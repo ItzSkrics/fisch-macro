@@ -7,134 +7,159 @@ also moves the bar. So the pendulum's swing is predicted, and the next two holds
 import numpy as np
 
 
+def zigzag(u):
+    """Steady speed to one side and back again: -1 to 1 to -1 while u goes from 0 to 1."""
+    return 1 - 4 * np.abs(np.mod(u, 1) - 0.5)
+
+
+def smooth(u):
+    return -np.cos(2 * np.pi * u)
+
+
 class Pendulum:
-    """Learns the swing and predicts where the pendulum will be. Falls back to plain motion until it knows."""
-    KEEP = 7.0
+    """Learns the swing and predicts where the hand will be. In the game it moves at a steady speed and turns around at the
+    ends; a smooth swing is tried as well. Until one of them fits, only the latest movement counts."""
+    KEEP = 5.0
+
+    @staticmethod
+    def allowed(beat):
+        """How far off, on average, a swing may be to be believed. A picture can be a game frame old, and in the fast
+        songs the hand moves 7 degrees in one."""
+        return 0.007 + 0.009 * 1.76 / beat
 
     def __init__(self, tempo=None):
         self.t, self.x = [], []
         self.sections = []
-        self.wave = None                   # speed, middle, sine part, cosine part, moment
-        self.tempo = tempo                 # (speed, middle, reach) of the last reel: then only the moment is unknown
+        self.wave = None                   # (shape, seconds per swing, middle, reach, moment at which it is at the far left)
+        self.tempo = tempo                 # (shape, seconds, middle, reach) of the last reel: then only the moment is unknown
         self.fitted = -9.0
-        self.beat = None                   # length of one swing, for a swing that isn't smooth: it is simply repeated
-        self.low, self.high = 1.0, 0.0
         self.inside, self.used = None, False       # the section it is over, and whether that pass got its click
+        self.wrong = 0
 
     def update(self, x, sections, now):
         if sections:
             self.sections = sections
         if x is None:
             return
+        if self.wave and abs(float(self.at(now)) - x) > 0.03 + 0.022 * self.speed:
+            self.wrong += 1
+            if self.wrong <= 2:
+                return                                              # one odd reading, e.g. something flew past
+        else:
+            self.wrong = 0
         self.t.append(now); self.x.append(x)
         while self.t[-1] - self.t[0] > self.KEEP:
             del self.t[0], self.x[0]
+        if self.wrong > 4:                                          # the song changed: start over
+            self.t, self.x, self.wave, self.tempo, self.wrong = self.t[-3:], self.x[-3:], None, None, 0
         over = next((k for k, (a, b) in enumerate(self.sections) if a - 0.004 <= x <= b + 0.004), None)
         if over != self.inside:
             self.inside = over
             self.used = False
-        self.low, self.high = min(self.low, x), max(self.high, x)
-        if now - self.fitted > (0.1 if self.wave is None else 0.3) and len(self.t) > 7:
+        if now - self.fitted > (0.08 if self.wave is None else 0.25) and len(self.t) > 7:
             self.fitted = now
             self._fit()
-            self.beat = None if self.wave else self._repeat()
+
+    @staticmethod
+    def _solve(shape, beats, moments, t, x):
+        """Middle, reach and error for every combination of a swing length and a starting moment (as a share of it)."""
+        u = (t[None, None, :] / beats[:, None, None]) - moments[None, :, None]
+        w = shape(u)
+        mw, mx = w.mean(axis=2), x.mean()
+        reach = ((w - mw[..., None]) * (x - mx)).sum(axis=2) / np.maximum(1e-9, ((w - mw[..., None]) ** 2).sum(axis=2))
+        middle = mx - reach * mw
+        error = np.abs(middle[..., None] + reach[..., None] * w - x).mean(axis=2)
+        # It swings about evenly around the top, nearly down to the bar on both sides.
+        error = error + 0.5 * np.clip(np.abs(middle - 0.5) - 0.03, 0, None) + 0.5 * np.clip(np.abs(reach - 0.42) - 0.07, 0, None)
+        return middle, reach, error
 
     def _fit(self):
         t, x = np.array(self.t), np.array(self.x)
-        t0 = t[-1]
-        span = t0 - t[0]
-        if self.tempo and self.wave is None and span > 0.12:
+        t0, span = t[-1], t[-1] - t[0]
+        if len(t) > 90:
+            t, x = t[-90 * max(1, len(t) // 90)::max(1, len(t) // 90)], x[-90 * max(1, len(t) // 90)::max(1, len(t) // 90)]
+        t = t - t0
+        if self.wave is None and self.tempo and span > 0.12:
             # Same swing as last time: just find where in it we are.
-            speed, middle, reach = self.tempo
-            sx, cx = np.sin(speed * (t - t0)), np.cos(speed * (t - t0))
-            phase = np.linspace(0, 2 * np.pi, 240, endpoint=False)
-            guess = middle + reach * (np.cos(phase)[:, None] * sx + np.sin(phase)[:, None] * cx)
-            miss = np.sqrt(((guess - x) ** 2).mean(axis=1))
+            shape, beat, middle, reach = self.tempo
+            moments = np.linspace(0, 1, 240, endpoint=False)
+            miss = np.abs(middle + reach * shape(t[None] / beat - moments[:, None]) - x).mean(axis=1)
             k = int(miss.argmin())
-            if miss[k] < 0.012:
-                self.wave = (speed, middle, reach * np.cos(phase[k]), reach * np.sin(phase[k]), t0)
+            if miss[k] < self.allowed(beat) and np.ptp(x) > 0.03:
+                self.wave = (shape, beat, middle, reach, t0 + moments[k] * beat)
             elif span > 0.8:
-                self.tempo = None          # another mode with another tempo
+                self.tempo = None          # another song with another tempo
             return
-        if np.ptp(x) < 0.12 or span < 0.5 or len(t) < 15:
+        if span < 0.45 or np.ptp(x) < 0.15 or len(t) < 9:
             return
-        def miss(speed):
-            A = np.stack([np.ones_like(t), np.sin(speed * (t - t0)), np.cos(speed * (t - t0))], axis=1)
-            sol, *_ = np.linalg.lstsq(A, x, rcond=None)
-            return np.sqrt(((A @ sol - x) ** 2).mean()), sol
-        if self.wave:
-            speeds = self.wave[0] * np.linspace(0.97, 1.03, 13)
-        else:
-            speeds = np.geomspace(max(0.6, 1.6 / span), 9.0, 70)       # periods from 0.7 to 10 seconds
-        for _ in range(3):
-            results = [(*miss(w), w) for w in speeds]
-            error, sol, w = min(results, key=lambda r: r[0])
-            step = (speeds[-1] / speeds[0]) ** (1 / (len(speeds) - 1))
-            speeds = w * np.linspace(1 / step, step, 9)
-        reach = float(np.hypot(sol[1], sol[2]))
-        # A short stretch fits many swings, so it only counts after most of one, or with a turning point in it.
-        turned = np.count_nonzero(np.diff(np.sign(np.diff(x[::4])))) > 0
-        if error < 0.012 and 0.08 < reach < 0.75 and (span * w > 4.2 or (turned and span * w > 2.4)):
-            self.wave = (w, sol[0], sol[1], sol[2], t0)
-            self.tempo = (w, sol[0], reach)
-        elif error > 0.05:
-            self.wave = None                                            # the tempo changed: start over
-            keep = max(0, len(self.t) - 25)
-            self.t, self.x = self.t[keep:], self.x[keep:]
-
-    def _repeat(self):
-        """The shortest time after which the movement starts over, if it does."""
-        t, x = np.array(self.t), np.array(self.x)
-        span = t[-1] - t[0]
-        if span < 1.2 or np.ptp(x) < 0.12:
-            return None
-        errors = []
-        for beat in np.geomspace(0.6, min(6.0, span / 1.25), 90):
-            late = t >= t[0] + beat
-            errors.append((np.abs(np.interp(t[late] - beat, t, x) - x[late]).mean(), beat))
-        lowest = min(errors)[0]
-        return next(b for e, b in errors if e <= max(0.012, lowest * 1.15)) if lowest < 0.03 else None
+        best = None
+        for shape in ((self.wave[0],) if self.wave else (zigzag, smooth)):
+            if self.wave:
+                _, beat, _, _, at = self.wave
+                beats, moments = beat * np.linspace(0.985, 1.015, 13), None
+                share = ((at - t0) / beat) % 1
+                moments = share + np.linspace(-0.03, 0.03, 13)
+            else:
+                beats, moments = np.geomspace(0.5, min(6.0, max(0.8, span * 1.7)), 60), np.linspace(0, 1, 48, endpoint=False)
+            for _ in range(4):
+                middle, reach, error = self._solve(shape, beats, moments, t, x)
+                i, j = np.unravel_index(int(np.where(reach > 0, error, 9).argmin()), error.shape)
+                found = (float(error[i, j]) * (1.25 if shape is smooth else 1), shape, float(beats[i]), float(middle[i, j]), float(reach[i, j]), float(moments[j]))
+                db = beats[i] * (beats[1] / beats[0] - 1) if len(beats) > 1 else 0
+                dm = moments[1] - moments[0]
+                beats, moments = np.linspace(beats[i] - db, beats[i] + db, 11), np.linspace(moments[j] - dm, moments[j] + dm, 11)
+            if best is None or found[0] < best[0]:
+                best = found
+        error, shape, beat, middle, reach, share = best
+        # A short stretch fits many swings, so it needs a turning point and most of a swing.
+        if error < self.allowed(beat) and (self.wave or span > beat * 0.62):
+            self.wave = (shape, beat, middle, reach, t0 + share * beat)
+            self.tempo = (shape, beat, middle, reach)
+        elif error > 2.5 * self.allowed(beat):
+            self.wave = None
 
     @property
     def known(self):
-        return (self.wave is not None or self.beat is not None) and bool(self.sections)
+        return self.wave is not None and bool(self.sections)
 
     def seen(self, now):
-        return bool(self.t) and now - self.t[-1] < 0.3
+        return bool(self.t) and now - self.t[-1] < 0.35
 
     def at(self, t):
         """Position at one or many moments."""
         t = np.asarray(t, float)
         if self.wave:
-            w, c, a, b, t0 = self.wave
-            return c + a * np.sin(w * (t - t0)) + b * np.cos(w * (t - t0))
-        if self.beat:
-            last = self.t[-1]
-            back = np.where(t > last, t - self.beat * np.ceil((t - last) / self.beat), t)
-            return np.interp(back, self.t, self.x)
+            shape, beat, middle, reach, moment = self.wave
+            return middle + reach * shape((t - moment) / beat)
         if len(self.t) < 3:
             return np.full(t.shape, np.nan)
         k = max(0, len(self.t) - 5)
         speed = (self.x[-1] - self.x[k]) / max(1e-3, self.t[-1] - self.t[k])
-        x = self.x[-1] + speed * (t - self.t[-1])
-        return np.where((x > self.high) | (x < self.low) | (np.abs(t - self.t[-1]) > 0.35), np.nan, x)
+        return np.where(np.abs(t - self.t[-1]) > 0.35, np.nan, self.x[-1] + speed * (t - self.t[-1]))
+
+    @property
+    def speed(self):
+        return 4 * self.wave[3] / self.wave[1] if self.wave else 1.2
+
+    def _inner(self, margin):
+        """The sections without their edges. Half a frame of doubt on both sides, more for narrow ones."""
+        for a, b in self.sections:
+            pad = min((b - a) * 0.42, max((b - a) * margin * 0.5, 0.020 * self.speed))
+            yield (a + pad if a > 0 else a - 1), (b - pad if b < 1 else b + 1)
 
     def surely_over(self, start, end, margin):
-        """Will it be over a lit section for all of this short stretch? Uses the latest motion, not the long-term swing."""
-        if len(self.t) < 4 or end - self.t[-1] > 0.3:
+        """Will it be over a lit section for all of this short stretch?"""
+        if len(self.t) < 4 or not self.seen(start):
             return False
-        k = max(0, len(self.t) - 5)
-        speed = np.polyfit(np.array(self.t[k:]) - self.t[-1], self.x[k:], 1)[0]
-        a, b = (self.x[-1] + speed * (q - self.t[-1]) for q in (start, end))
-        return any(l + (h - l) * margin <= min(a, b) and max(a, b) <= h - (h - l) * margin for l, h in self.sections)
+        x = self.at([start, (start + end) / 2, end])
+        return any(np.all((x >= a) & (x <= b)) for a, b in self._inner(margin))
 
     def over(self, t, margin):
-        """Which moments have the pendulum safely over a lit section."""
+        """Which moments have the hand safely over a lit section."""
         x = self.at(t)
         out = np.zeros(np.shape(x), bool)
-        for a, b in self.sections:
-            pad = (b - a) * margin
-            out |= (x >= a + pad) & (x <= b - pad)
+        for a, b in self._inner(margin):
+            out |= (x >= a) & (x <= b)
         return out
 
 
@@ -144,7 +169,7 @@ class Planner:
     Everything is counted in progress, so a hit, a misclick and time off the fish can be compared fairly.
     """
     STEP, AHEAD = 0.03, 1.7
-    HIT, MISCLICK, RATE = 0.07, 0.085, 0.24       # RATE: 12% gained per second on the fish, or 12% lost off it
+    HIT, MISCLICK, RATE = 0.16, 0.085, 0.24       # RATE: 12% gained per second on the fish, or 12% lost off it
     HOLDS = np.array([0.03, 0.09, 0.15, 0.21, 0.30, 0.39, 0.51, 0.66, 0.84, 1.05])
 
     def __init__(self):

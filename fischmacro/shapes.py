@@ -63,7 +63,9 @@ def locate_mirrored(img, area):
         near = max(1, int(round(high * 0.12)))
         below = np.max([np.concatenate((progress[down + j:], np.zeros(down + j, np.float32))) for j in range(-near, near + 1)], axis=0)
         bar = _tall(pairs[:, int(half * 0.05):int(half * 0.96)], high * 0.8).max(axis=1)
-        score = np.where((track >= 0.8) & (below >= 0.75), track + below + bar, 0)      # the bar is centred only at the start
+        # Usually the progress bar proves it. White on white it can't be seen; then the bar has to be centred too.
+        proof = (below >= 0.75) | ((bar >= 0.9) & (track >= 0.9))
+        score = np.where((track >= 0.8) & proof, track + below + bar, 0)
         top = score.max()
         if top:
             rows = np.flatnonzero(score >= top - 1e-6)
@@ -79,6 +81,40 @@ def locate_mirrored(img, area):
         half, y = _settle(img, centre, half, y, high)
         found.append([round(v, 5) for v in (area[0] + (centre - half) * sx, area[1] + (y - high * 0.36) * sy,
                                             area[0] + (centre + half) * sx, area[1] + (y + high * 0.36) * sy)])
+    return found
+
+
+def frame_area(reel, aspect):
+    """The part of the window with the ends of the track and of the progress bar under it. aspect: window width / height."""
+    x0, y0, x1, y1 = reel
+    high, extra = (x1 - x0) * aspect / PER_BAR, (x1 - x0) * 0.02
+    mid = (y0 + y1) / 2
+    return [max(0.0, x0 - extra), mid - high * 0.5, min(1.0, x1 + extra), min(1.0, mid + high * 1.62)]
+
+
+def framed(img, reel, aspect):
+    """How much of the display's outline is there: 1 for the ends of the track, 1 for the ends of the progress bar.
+    Everything else on it changes, moves or gets covered; these four edges stay for as long as the reel is on."""
+    H, W = img.shape[:2]
+    x0, y0, x1, y1 = frame_area(reel, aspect)
+    if H < 12 or W < 100:
+        return 0
+    half, mid = (reel[2] - reel[0]) / 2, (reel[0] + reel[2]) / 2
+    high = (reel[2] - reel[0]) * aspect / PER_BAR / (y1 - y0) * H
+    row = ((reel[1] + reel[3]) / 2 - y0) / (y1 - y0) * H
+    found = 0
+    for share, y, tall in ((1.0, row, 0.62), (PROGRESS, row + 1.426 * high, 0.17)):
+        a, b = max(0, int(round(y - tall * high / 2))), max(2, int(round(y + tall * high / 2)) + 1)
+        both = []
+        for side in (-1, 1):
+            x = int(round((mid + side * half * share - x0) / (x1 - x0) * W))
+            near = max(3, int(W * 0.004))
+            piece = _steps(img[a:b, max(0, x - near - 2):x + near + 3], 1)
+            if piece.shape[1] < 4 or not piece.shape[0]:
+                return 0
+            best = (np.maximum(piece[:, 1:], piece[:, :-1]) >= 9).mean(axis=0).max()
+            both.append(best >= 0.8)
+        found += all(both)
     return found
 
 
@@ -157,17 +193,19 @@ class Shape:
         off = np.minimum(np.abs(strip[::2].astype(np.int16) - fish[::2, None]).max(axis=2), 70).mean(axis=0, dtype=np.float32)
         total = np.concatenate(([0.0], np.cumsum(off, dtype=np.float64)))
         inner = (total[k:] - total[:-k]) / k                          # cost of a marker starting at each column
-        gap, m = max(2, k // 2), len(inner)
-        # What is beside it must look different, or it's a wide dark patch and not a line.
-        left = np.full(m, 45.0); right = np.full(m, 45.0)
-        left[gap + 2:] = off[1:m - gap - 1]
-        right[:m - gap - 2] = off[k + gap + 1:k + gap + 1 + m - gap - 2]
+        m = len(inner)
+        # What is beside it must look different, or it's a wide dark patch and not a line. Some markers have a soft
+        # glow, so the most different place within twice its width counts, not the first pixel next to it.
+        reach = max(4, int(round(2.4 * k)))
+        soft = np.concatenate((np.full(reach, 45.0), (off[:-1] + off[1:]) / 2, np.full(reach + k, 45.0)))
+        top = np.lib.stride_tricks.sliding_window_view(soft, reach).max(axis=1)
+        left, right = top[:m], top[reach + k:reach + k + m]
         alone = np.minimum(left, right) - inner
         x = (np.arange(m) + k / 2) / n
-        cost = inner + np.clip(14 - alone, 0, 40) + 55 * np.minimum(np.abs(x - self.last_fish), 0.4)
+        cost = inner + np.clip(24 - alone, 0, 40) + 45 * np.minimum(np.abs(x - self.last_fish), 0.4)
         i = int(cost.argmin())
         near = np.abs(np.arange(m) - i) <= max(1, k // 3)
-        if inner[i] > 24 or (alone[i] < 4 and abs(x[i] - self.last_fish) > 0.03):
+        if inner[i] > (36 if alone[i] > 18 else 24) or (alone[i] < 6 and abs(x[i] - self.last_fish) > 0.03):
             return None
         weight = np.clip(inner[i] + 12 - inner[near], 0, None)
         return float((x[near] * weight).sum() / weight.sum())
@@ -188,10 +226,10 @@ class Shape:
         cost = (off * seen).sum(axis=1) / np.maximum(1, seen.sum(axis=1))
         # More bar right outside its ends means it lies further to that side, whatever glows on it.
         q, places = max(2, len(coarse) // 45), len(cost)
-        for end, first in ((pic[0], -q), (pic[-1], k)):
+        for end, first in ((pic[0], -3 * q), (pic[-1], k)):
             same = np.concatenate(([0], np.cumsum((np.abs(coarse - end).max(axis=1) < 20) & use)))
             x = np.arange(places) + first
-            cost = cost + 16 * (same[np.clip(x + q, 0, len(coarse))] - same[np.clip(x, 0, len(coarse))]) / q
+            cost = cost + 16 * np.minimum(1, (same[np.clip(x + 3 * q, 0, len(coarse))] - same[np.clip(x, 0, len(coarse))]) / q)
         if near is not None:
             cost = cost + 30 * np.abs(np.arange(len(cost)) * s / n - near)
         i = int(cost.argmin())

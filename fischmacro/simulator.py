@@ -25,11 +25,21 @@ def _alone(method):
     return run
 
 
+# The Lullaby rod's modes, measured on video: seconds per full swing, and the lit parts of the half circle in degrees.
+SONGS = {
+    "resistant": (1.58, ((-91, -54), (-8.5, 8.5), (54, 91))),
+    "quickening": (0.79, ((-91, 1.5),)),
+    "strengthening": (1.58, ((-8.5, 8.5),)),
+    "fortuitous": (0.79, ((-1.5, 91),)),
+    "prismatic": (0.73, ((-91, -54), (54, 91))),
+}
+
+
 class Simulator:
     W, H = 1280, 720
 
     def __init__(self, clock, aria=False, seed=None, delay=0.05, bites=True, lockout=1.0, parry=False,
-                 harpoons=False, metronome=False, width=0.30, swing=2.4, sections=(0.2, 0.5, 0.8), section=0.06, push=None, fall=None, scenery=None, skin=None,
+                 harpoons=False, metronome=False, width=0.30, swing=None, song="resistant", push=None, fall=None, scenery=None, skin=None,
                  cast_speed=0.9, cast_curve=False, cast_at=(0.60, 0.24, 8, 190), items=False, rocks=False, ability=False, clicks=False, holds=0, lanes=False, prompt="round", messages=True, measured=False, calm=0.9):
         self.lock = threading.RLock()
         self.items_on, self.rocks, self.ability, self.clicks, self.hold_need = items, rocks, ability, clicks, holds
@@ -45,8 +55,10 @@ class Simulator:
         self.delay, self.bites, self.lockout = delay, bites, lockout
         self.free_at = 0.0
         self.parry, self.spot, self.stray = parry, None, 0
-        self.harpoons, self.metronome, self.full_width, self.swing = harpoons, metronome, width, swing
-        self.marks, self.sections, self.section, self.last_section, self.off_beat = [], sections, section, None, 0
+        self.harpoons, self.metronome, self.full_width = harpoons, metronome, width
+        self.swing, self.lit = swing or SONGS[song][0], SONGS[song][1]
+        self.marks, self.last_section, self.off_beat = [], None, 0
+        self.chances, self.was_over = 0, None        # how often the hand came over a lit part
         self.ray_at, self.stunned_fish = 0.0, 0.0
         self.scenery = scenery             # optional pictures to play behind the display
         self.push, self.fall = push or (3.4 if aria else 2.2), fall or push or (3.4 if aria else 2.2)
@@ -311,17 +323,30 @@ class Simulator:
         moon = r < 0.76
         part[moon] = (205 + 26 * np.sin(dx[moon] / 19) * np.cos(dy[moon] / 23))[:, None].astype(np.uint8)
         part[(r >= 0.76) & (r <= 1)] = (8, 8, 10)
-        for s in self.sections:
-            part[(r >= 0.76) & (r <= 1.0) & (np.abs(th - (s - 0.5) * 160) < self.section * 160)] = (214, 202, 192)
-        # The hand: a metal cone from near the middle to just outside the ring.
-        t = math.radians((self.pendulum() - 0.5) * 160)
-        along, side = dx * math.sin(t) + dy * math.cos(t), dx * math.cos(t) - dy * math.sin(t)
-        along, side = along / R, side / R
-        hand = (along > 0.3) & (along < 1.26) & (np.abs(side) < 0.20 - 0.115 * along)
-        part[hand] = np.where(np.sin(along[hand] * 40)[:, None] > 0.1, (206, 206, 212), (92, 92, 100)).astype(np.uint8)
+        now = self.angle()
+        for zone in self.lit:                                    # a lit part turns white while the hand is over it
+            low, high = zone
+            part[(r >= 0.76) & (r <= 1.0) & (th > low) & (th < high)] = (250, 246, 240) if self.over() == zone else (214, 202, 192)
+        dy = dy - 0.0124 * long                                  # the hand turns around a point a little higher than the ring's centre
+        # The hand: a white cone with black lines from near the middle to outside the ring, and a small diamond on its tip.
+        t = math.radians(now)
+        along, side = (dx * math.sin(t) + dy * math.cos(t)) / R, (dx * math.cos(t) - dy * math.sin(t)) / R
+        wide = 0.20 - 0.115 * along
+        hand = (along > 0.25) & (along < 1.13) & (np.abs(side) < wide)
+        line = (np.abs(np.abs(side) - wide * 0.72) < 0.02) | ((np.sin(along * 21) > 0.55) & (np.abs(side) < wide * 0.6))
+        part[hand] = np.where(line[hand][:, None], (22, 20, 24), (244, 243, 240)).astype(np.uint8)
+        tip = np.abs(along - 1.24) + np.abs(side) < 0.09
+        part[tip] = np.where((np.abs(along - 1.24) + np.abs(side) < 0.05)[tip][:, None], (22, 20, 24), (250, 250, 250)).astype(np.uint8)
 
-    def pendulum(self):
-        return 0.5 + 0.44 * math.sin(2 * math.pi * self.t / self.swing)
+    def over(self):
+        """The lit part the hand counts as being over. The ones at the sides count a little before the hand gets there."""
+        a = self.angle()
+        return next((z for z in self.lit if (z[0] if abs(z[0]) != 54 else 48) <= a <= (z[1] if abs(z[1]) != 54 else -48)), None)
+
+    def angle(self):
+        """The hand moves at a steady speed and turns around at 80 degrees on both sides."""
+        u = self.t / self.swing % 1
+        return 80 * (4 * abs(u - 0.5) - 1)
 
     # --- behaviour ---------------------------------------------------------------------
     def _advance(self):
@@ -348,10 +373,10 @@ class Simulator:
         if down and not self.down:
             self.pressed_at, self.cancelled = self.t, False
             if self.metronome and self.state == "reel" and self.t - self.hooked > 1.2:
-                over = next((c for c in self.sections if abs(self.pendulum() - c) <= self.section), None)
+                over = self.over()
                 if over is not None:
                     # Clicking again within the same pass is allowed, but only the first one pays.
-                    if self.last_section is None or self.last_section[0] != over or self.t - self.last_section[1] > self.swing * 0.2:
+                    if self.last_section is None or self.last_section[0] != over or self.t - self.last_section[1] > self.swing * 0.3:
                         self.hits += 1
                         self.progress += 0.01
                         self.width = min(0.9, self.width + 0.005)
@@ -470,6 +495,9 @@ class Simulator:
             self.goal, self.swim = self.rng.uniform(0.06, 0.94), self.rng.uniform(0.15, 0.5)
             self.next_goal = self.t + self.rng.uniform(0.5, 1.6)
         goal = self.pos if resonance else self.goal
+        if self.metronome and self.over() != self.was_over:
+            self.was_over = self.over()
+            self.chances += self.was_over is not None
         if self.metronome:                 # a Moonlight Ray throws the fish to the middle of the bar now and then
             if self.t >= self.ray_at:
                 if self.ray_at:

@@ -16,16 +16,16 @@ class LullabyReeler(Reeler):
     def region(self):
         """One screenshot with both the metronome and the reel bar below it."""
         reel = self.settings()["reel"]
-        a = dial_area(reel)
+        a = dial_area(reel, self.aspect)
         return [min(a[0], reel[0]), a[1], max(a[2], reel[2]), reel[3]]
 
     def read(self, image, now):
         s, whole = self.settings(), self.region()
-        reel, box = s["reel"], dial_area(s["reel"])
+        reel, box = s["reel"], dial_area(s["reel"], self.aspect)
         h, w = image.shape[:2]
         fx = lambda v: round((v - whole[0]) / (whole[2] - whole[0]) * w)
         fy = lambda v: round((v - whole[1]) / (whole[3] - whole[1]) * h)
-        x, sections = self.dial.read(image[fy(box[1]):fy(box[3]), fx(box[0]):fx(box[2])], reel, box, now)
+        x, sections = self.dial.read(image[fy(box[1]):fy(box[3]), fx(box[0]):fx(box[2])], reel, box, now, self.aspect)
         self.swing.update(x, sections, now)
         return self.read_track(image[fy(reel[1]):fy(reel[3]), fx(reel[0]):fx(reel[2])], s)
 
@@ -70,9 +70,9 @@ class LullabyReeler(Reeler):
     def finish(self, ctx, seconds):
         self.mode.tempo = self.swing.tempo or self.mode.tempo
         if self.swing.tempo:
-            ctx.trace(f"metronome: one swing takes {6.2832 / self.swing.tempo[0]:.2f}s, {len(self.swing.sections)} lit sections")
+            ctx.trace(f"metronome: one swing takes {self.swing.tempo[1]:.2f}s, {len(self.swing.sections)} lit sections")
         elif seconds > 5:
-            ctx.trace(f"metronome: {len(self.swing.t)} sightings, {len(self.swing.sections)} lit sections, beat {self.swing.beat}")
+            ctx.trace(f"metronome: {len(self.swing.t)} sightings, {len(self.swing.sections)} lit sections, swing not understood")
 
     def live(self):
         w = self.swing
@@ -80,7 +80,7 @@ class LullabyReeler(Reeler):
             return {}
         over = any(a <= w.x[-1] <= b for a, b in w.sections)
         return {"metronome": {"x": round(w.x[-1], 3), "sections": [[round(a, 3), round(b, 3)] for a, b in w.sections[:12]],
-                              "on": over, "known": w.known, "tempo": round(6.2832 / w.wave[0], 2) if w.wave else w.beat and round(w.beat, 2)}}
+                              "on": over, "known": w.known, "tempo": w.wave and round(w.wave[1], 2)}}
 
 
 class LullabyMode(FishingMode):
@@ -91,7 +91,7 @@ class LullabyMode(FishingMode):
     accent = "rose"
     summary = "For the Lullaby rod and its metronome."
     description = "Plans every click a moment ahead so it lands on a lit section and also keeps your bar on the fish. A click off the beat costs progress, so it only does that to save a fish. Pick your buff with Q in the game."
-    notice = "The metronome is read the way it looks on real pictures of the rod. If it misses beats for you, record a reel in Calibration."
+    notice = "Measured on video of the rod: all six songs. If it misses beats for you, record a reel in Calibration."
     best_for = ("Lullaby rod", "Keeping your buff up for the group")
     simulation = {"metronome": True, "width": 0.55}
     settings = fishing_settings(damping=160) + [

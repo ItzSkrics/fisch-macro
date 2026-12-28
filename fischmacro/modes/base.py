@@ -71,6 +71,7 @@ class Reeler:
         """The part of the window to screenshot each frame."""
         return self.settings()["reel"]
 
+    aspect = 16 / 9                # window width / height
     progress = None                # how far the catch is, 0 to 1, once it could be read
     look = None                    # learned at the start of each reel, see skins.py
     track = None                   # the latest picture of the track alone

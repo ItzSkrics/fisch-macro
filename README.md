@@ -52,7 +52,7 @@ the shape of the fish marker, and ignores what lies in front. If the reel sits i
 it by hand in Calibration.
 
 ## Experimental modes
-Every mode except Normal is experimental. Lullaby, Pinion's Aria and Tranquility were built from real pictures of their
+Every mode except Normal is experimental. Lullaby was measured on video, Pinion's Aria and Tranquility on real pictures of their
 minigames; the others from the Fisch wiki and guides. All of them were only tested on a simulated reel. To get one tuned, equip the rod, press **Record a reel** under Tuning, Calibration and catch one fish by hand.
 
 ## If something is off

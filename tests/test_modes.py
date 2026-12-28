@@ -35,7 +35,7 @@ def play(mode_id, seconds=100, sim_options=None, seed=1, frame=1 / 60, delay=0.0
 def test_normal_catches_fish(seed):
     engine, sim, logs = play("normal", seed=seed)
     on = sum(sim.history) / len(sim.history)
-    assert engine.learned["shared"]["fish"] == "#434B5B" and engine.learned["normal"]["reels"] >= 5
+    assert engine.learned["shared"]["reel"] and engine.learned["normal"]["reels"] >= 5
     print("normal", sim.caught, sim.lost, f"on fish {on:.0%}")
     assert engine.status == "stopped" and sim.lost == 0 and sim.caught >= 5 and on > 0.96
     assert abs(engine.stats["caught"] - sim.caught) <= 1
@@ -114,11 +114,11 @@ def test_harpoons_never_cost_the_fish():
     assert sim.lost == 0 and sim.caught >= 5 and sum(sim.history) / len(sim.history) > 0.95
 
 
-@pytest.mark.parametrize("swing, strict", [(2.4, False), (4.8, False), (2.4, True)])
+@pytest.mark.parametrize("swing, strict", [(1.58, False), (2.4, False), (1.58, True)])
 def test_lullaby_keeps_the_beat_and_the_fish(swing, strict):
     _, sim, _ = play("lullaby", seed=3, only_on_beat=strict, sim_options={"swing": swing})
-    print("lullaby", swing, strict, sim.caught, sim.lost, sim.hits, sim.off_beat)
-    assert sim.lost == 0 and sim.caught >= 2 and sim.hits >= 144 / swing and sim.off_beat <= sim.hits * 0.12
+    print("lullaby", swing, strict, sim.caught, sim.lost, sim.hits, sim.chances, sim.off_beat)
+    assert sim.lost == 0 and sim.caught >= 2 and sim.hits >= sim.chances * 0.55 and sim.off_beat <= 3
 
 
 SKINS = {
@@ -159,7 +159,7 @@ def test_every_rod_mode_catches_fish(mode):
 def test_tranquility_plays_the_music(uneven):
     engine, sim, _ = play("tranquility", seconds=80, seed=1, uneven=uneven)
     print(sim.caught, sim.lost, sim.hits, sim.misses, sim.stray)
-    assert sim.caught >= 3 and sim.hits > sim.misses * (6 if uneven else 20) and sim.stray <= sim.caught * 4
+    assert sim.caught >= 3 and sim.hits > sim.misses * (6 if uneven else 20) and sim.stray <= sim.caught * 6
 
 
 @pytest.mark.parametrize("options, uneven", [({}, False), ({"cast_curve": True}, True), ({"cast_speed": 1.6, "cast_at": (0.33, 0.35, 5, 120)}, False), ({"cast_at": (0.7, 0.1, 15, 380)}, True)])

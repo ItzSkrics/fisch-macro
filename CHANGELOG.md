@@ -1,5 +1,11 @@
 # What's new
 
+## 1.11.0
+- Casts again right after a catch. The text about your catch is no longer mistaken for a new reel, and a reel is no longer lost and cast over while it slides in.
+- Lullaby: measured again on video. All six songs work, including the ones where half the dial is lit, and the clicks follow the hand's real movement.
+- Finds the fish marker under Lullaby's glow and drops.
+- Fixed a crash when the window changed size.
+
 ## 1.10.1
 - Catches at night, or with a stripe on the progress bar, are no longer counted as lost.
 
