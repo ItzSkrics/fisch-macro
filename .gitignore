@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.previous/
+.installed.json
+.skip-version
+*.new
+requirements.new.txt

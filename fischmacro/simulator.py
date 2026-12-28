@@ -1,0 +1,494 @@
+"""A stand-in for the game: draws the minigame as pixels and reacts to mouse and keys.
+
+Used by Practice run and by the tests. The macro sees only the drawn picture, exactly as with Roblox.
+It approximates the game's feel; it is not a copy of its physics.
+"""
+import functools
+import math
+import random
+import threading
+import numpy as np
+
+COLOURS = {"fish": "#434B5B", "bar": "#F1F1F1", "bar_off": "#6E161A", "shake_colour": "#FFFFFF",
+           "note": "#F2C14E", "note_alt": None, "mark": "#FF4D4D", "pendulum": "#FFE08A", "section": "#7AD7FF"}
+LAYOUT = {"reel": [0.30, 0.840, 0.70, 0.8771], "notes_area": [0.30, 0.45, 0.70, 0.838], "shake": [0.2, 0.1, 0.8, 0.74],
+          "marks_area": [0.30, 0.76, 0.70, 0.835], "metronome_area": [0.30, 0.74, 0.70, 0.80]}
+_rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _alone(method):
+    """The macro may press keys on one thread while it takes a picture on another."""
+    @functools.wraps(method)
+    def run(self, *args):
+        with self.lock:
+            return method(self, *args)
+    return run
+
+
+class Simulator:
+    W, H = 1280, 720
+
+    def __init__(self, clock, aria=False, seed=None, delay=0.05, bites=True, lockout=1.0, parry=False,
+                 harpoons=False, metronome=False, width=0.30, swing=2.4, sections=(0.2, 0.5, 0.8), section=0.06, push=None, fall=None, scenery=None, skin=None,
+                 cast_speed=0.9, cast_curve=False, cast_at=(0.60, 0.24, 8, 190), items=False, rocks=False, ability=False, clicks=False, holds=0, lanes=False, prompt="round", messages=True, measured=False, calm=0.9):
+        self.lock = threading.RLock()
+        self.items_on, self.rocks, self.ability, self.clicks, self.hold_need = items, rocks, ability, clicks, holds
+        self.items, self.next_item, self.boost_at, self.uses, self.held_since = [], 0.0, -9.0, 0, None
+        self.lanes = lanes
+        self.measured, self.calm = measured, calm    # move like the recording of a real reel; calm is Resilience
+        self.prompt_look, self.messages, self.landed_at = prompt, messages, -99.0      # the last catch, for its message
+        self.cancelled, self.recasts = False, 0      # a click beside the prompt pulls the line in
+        self.cast_speed, self.cast_curve, self.cast_at = cast_speed, cast_curve, cast_at      # fills per second; x, y, width, height
+        self.casts, self.cast_shown = [], None
+        self.skin = skin or {}             # bar, track, fish, off: colours that replace the usual ones
+        self.clock, self.aria, self.rng = clock, aria, random.Random(seed)
+        self.delay, self.bites, self.lockout = delay, bites, lockout
+        self.free_at = 0.0
+        self.parry, self.spot, self.stray = parry, None, 0
+        self.harpoons, self.metronome, self.full_width, self.swing = harpoons, metronome, width, swing
+        self.marks, self.sections, self.section, self.last_section, self.off_beat = [], sections, section, None, 0
+        self.ray_at, self.stunned_fish = 0.0, 0.0
+        self.scenery = scenery             # optional pictures to play behind the display
+        self.push, self.fall = push or (3.4 if aria else 2.2), fall or push or (3.4 if aria else 2.2)
+        self.shift = (0.0, 0.0)            # moves the whole reel display, for testing the search
+        self.t = clock.now()
+        self.queue, self.down, self.cursor = [], False, (0.5, 0.5)
+        self.state, self.pressed_at = "idle", 0
+        self.caught = self.lost = self.hits = self.misses = 0
+        self.focus = True
+        self.history = []
+
+    # --- the interface the engine uses -------------------------------------------------
+    def size(self):
+        return self.W, self.H
+
+    def focused(self):
+        return self.focus
+
+    @_alone
+    def mouse(self, down):
+        self._advance()
+        self.queue.append((self.clock.now() + self.delay, down))
+
+    def move(self, x, y):
+        self.cursor = (x, y)
+
+    @_alone
+    def key(self, name, each=0.02):
+        self._advance()
+        if name == "Shift":
+            self.right_click()
+        if name == "Enter" and self.state == "shake":
+            self._shaken()
+
+    def left_is_down(self):
+        return True
+
+    @_alone
+    def keys(self, names):
+        """Music game: each key hits the note nearest the line in its lane."""
+        self._advance()
+        for name in names:
+            lane = "DFJK".find(name)
+            near = [n for n in self.items if n[0] == lane and abs(n[1] - self.t - self.delay) < 0.09]
+            if self.state == "reel" and near:
+                self.items.remove(min(near, key=lambda n: abs(n[1] - self.t)))
+                self.hits += 1
+                self.progress += 0.02
+            else:
+                self.stray += 1
+
+    @_alone
+    def right_click(self):
+        self._advance()
+        if self.state == "reel" and self.ability and self.t - self.boost_at >= 10:
+            self.boost_at, self.uses = self.t, self.uses + 1
+        if self.state != "reel" or not self.spot:
+            return
+        x, lands, second = self.spot
+        if lands - 0.35 <= self.t and abs(x - self.pos) <= self.width / 2:
+            self.hits += 1
+            self.progress += 0.10 if second else 0.25
+            self.spot = None if second else (self.rng.uniform(0.08, 0.92), self.t + 1.3, True)
+        else:
+            self.stray += 1
+
+    def parry_buttons(self):
+        return [False, False]
+
+    @_alone
+    def grab(self, region):
+        self._advance()
+        x0, y0, x1, y1 = region
+        X0, Y0, X1, Y1 = round(x0 * self.W), round(y0 * self.H), round(x1 * self.W), round(y1 * self.H)
+        self.origin = (X0, Y0)
+        img = np.empty((Y1 - Y0, X1 - X0, 3), np.uint8)
+        split = max(0, min(img.shape[0], round(0.5 * self.H) - Y0))
+        img[:split] = (92, 140, 168)
+        img[split:] = (24, 66, 92)
+        if self.scenery is not None:
+            img[:] = self.scenery[int(self.t * 20) % len(self.scenery)][Y0:Y1, X0:X1]
+        self._rect(img, 100, 90, 420, 130, (255, 255, 255))      # a bright cloud, to fool the shake finder
+        self._draw_cast(img)
+        if self.messages:
+            self._draw_messages(img)
+        if self.state == "shake":
+            self._draw_shake(img)
+        elif self.state == "reel":
+            self._draw_reel(img)
+        return img
+
+    # --- drawing -----------------------------------------------------------------------
+    def _rect(self, img, x0, y0, x1, y1, colour):
+        ox, oy = self.origin
+        x0, x1, y0, y1 = (max(0, int(round(v))) for v in (x0 - ox, x1 - ox, y0 - oy, y1 - oy))
+        img[y0:y1, x0:x1] = colour
+
+    def _draw_shake(self, img):
+        cx, cy = self.prompt[0] * self.W, self.prompt[1] * self.H
+        if self.prompt_look == "round":
+            return self._draw_button(img, cx, cy)
+        self._rect(img, cx - 55, cy - 55, cx + 55, cy + 55, (30, 32, 38))
+        for i in range(5):                                       # five letter-like strokes
+            x = cx - 38 + i * 16
+            self._rect(img, x, cy - 10, x + 4, cy + 10, (255, 255, 255))
+            self._rect(img, x, cy - 2, x + 11, cy + 2, (255, 255, 255))
+
+    def _draw_button(self, img, cx, cy):
+        """As in Fisch: a dark see-through disc, a thin light ring just inside it, thin letters in the middle."""
+        ox, oy = self.origin
+        big = self.H * 0.061
+        x0, x1 = max(0, int(cx - big - 2 - ox)), min(img.shape[1], int(cx + big + 3 - ox))
+        y0, y1 = max(0, int(cy - big - 2 - oy)), min(img.shape[0], int(cy + big + 3 - oy))
+        if x0 >= x1 or y0 >= y1:
+            return
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        far = np.hypot(xx + 0.5 + ox - cx, yy + 0.5 + oy - cy)
+        part = img[y0:y1, x0:x1].astype(np.float32)
+        part[far <= big] *= 0.38
+        ring = np.clip(1.2 - np.abs(far - big * 0.92), 0, 1)[..., None] * 0.6
+        part = part * (1 - ring) + 225 * ring
+        img[y0:y1, x0:x1] = part.astype(np.uint8)
+        self._text(img, cx, cy, big * 1.36, big * 0.36, 5, (250, 250, 250), thin=True)
+
+    def _text(self, img, cx, cy, width, height, letters, colour, thin=False):
+        """Something with the density and shape of a line of white letters."""
+        step = width / letters
+        t = max(1.0, height * (0.11 if thin else 0.2))
+        for i in range(letters):
+            x, kind = cx - width / 2 + i * step, (i * 7 + letters) % 5
+            if kind == 3 and not thin:
+                continue                                         # a space
+            self._rect(img, x, cy - height / 2, x + t, cy + height / 2, colour)
+            if kind != 2:
+                self._rect(img, x + step * 0.62, cy - height / 2, x + step * 0.62 + t, cy + height / 2, colour)
+            self._rect(img, x, cy - t / 2, x + step * 0.66, cy + t / 2, colour)
+
+    def _draw_messages(self, img):
+        """What Fisch writes in white: your name above your head, and after a catch the news about it, line by line."""
+        W, H, since = self.W, self.H, self.t - self.landed_at
+        self._text(img, 0.5 * W + 3 * math.sin(self.t * 1.7), 0.38 * H + 4 * math.sin(self.t), 0.085 * W, 0.024 * H, 11, (255, 255, 255))
+        for after, y, wide in ((0.3, 0.765, 0.22), (2.4, 0.735, 0.14), (3.4, 0.705, 0.26)):
+            if after <= since < 7:
+                self._text(img, 0.5 * W, y * H, wide * W, 0.022 * H, int(wide * 150), (255, 255, 255))
+        if 2.0 <= since < 6:
+            self._text(img, 0.5 * W, (0.33 - 0.02 * since) * H, 0.09 * W, 0.024 * H, 11, (255, 255, 255))
+
+    def _draw_lanes(self, img):
+        W, H, line = self.W, self.H, 0.80
+        self._rect(img, 0.36 * W, 0.08 * H, 0.64 * W, 0.92 * H, (18, 18, 28))
+        for k in range(4):
+            x = (0.395 + 0.07 * k) * W
+            self._rect(img, x - 30, line * H - 9, x + 30, line * H + 9, (84, 86, 104))
+        for lane, lands in self.items:
+            x, y = (0.395 + 0.07 * lane) * W, (line - (lands - self.t) * 0.62) * H
+            if 0.08 * H < y < 0.92 * H:
+                self._rect(img, x - 30, y - 9, x + 30, y + 9, ((250, 120, 170), (120, 200, 250))[lane % 2])
+
+    def _draw_reel(self, img):
+        if self.lanes:
+            return self._draw_lanes(img)
+        x0, y0, x1, y1 = LAYOUT["reel"]
+        L, T, R, B = x0 * self.W, y0 * self.H, x1 * self.W, y1 * self.H
+        span = R - L
+        self._rect(img, L, T, R, B, self.skin.get("track", (22, 24, 30)))
+        high = B - T
+        P, Q, y = L + 0.231 * span, R - 0.231 * span, (T + B) / 2 + high * 1.426
+        self._rect(img, P, y - high * 0.13, Q, y + high * 0.13, (20, 23, 27))
+        self._rect(img, P, y - high * 0.13, P + (Q - P) * max(0, min(1, self.progress)), y + high * 0.13, (255, 255, 255))
+        inside = abs(self.fish - self.pos) <= self.width / 2
+        l, w = L + (self.pos - self.width / 2) * span, self.width * span
+        colour = self.skin.get("bar", _rgb(COLOURS["bar"])) if inside else self.skin.get("off", _rgb(COLOURS["bar_off"]))
+        if isinstance(colour, list):                             # several colours side by side, like a gradient
+            for k, c in enumerate(colour):
+                self._rect(img, l + w * k / len(colour), T, l + w * (k + 1) / len(colour), B, c)
+        else:
+            self._rect(img, l, T, l + w, B, colour)
+        if self.spot:
+            glow = self.t >= self.spot[1] - 0.35
+            p = L + self.spot[0] * span
+            self._rect(img, p - 11, T, p + 11, B, (226, 96, 255) if glow else (128, 52, 150))
+        for x, lands in self.marks:
+            p, y = L + x * span, 0.775 * self.H
+            self._rect(img, p - 3, y, p + 3, y + 16, _rgb(COLOURS["mark"]))
+            self._rect(img, p - 3, y + 20, p + 3, y + 26, _rgb(COLOURS["mark"]))
+        for k, (x, y) in enumerate(self.items):
+            p, q = L + x * span, (0.45 + y * 0.388) * self.H
+            self._rect(img, p - 9, q - 16, p + 9, q, (90, 200, 120) if k % 2 == 0 or self.rocks else (235, 120, 60))
+        if self.metronome:
+            for c in self.sections:
+                self._rect(img, L + (c - self.section) * span, 0.76 * self.H, L + (c + self.section) * span, 0.785 * self.H, _rgb(COLOURS["section"]))
+            p = L + self.pendulum() * span
+            self._rect(img, p - 3, 0.745 * self.H, p + 3, 0.795 * self.H, _rgb(COLOURS["pendulum"]))
+        f = L + self.fish * span
+        self._rect(img, f - 2, T, f + 2, B, self.skin.get("fish", _rgb(COLOURS["fish"])))
+        if self.skin.get("decorated"):
+            self._decorate(img, L, T, span, high, inside)
+        top = LAYOUT["notes_area"][1] * self.H
+        for x, y in self.notes:
+            px, py = L + x * span, top + y * (T - top)
+            self._rect(img, px - 8, py - 7, px + 8, py + 7, _rgb(COLOURS["note"]))
+            self._rect(img, px + 5, py - 24, px + 8, py, _rgb(COLOURS["note"]))
+
+    def _decorate(self, img, L, T, span, high, inside):
+        """A skin with everything on it: shaded metal, teeth around a pointed fish marker, flowers over the ends."""
+        ox, oy = self.origin
+        H, W = img.shape[:2]
+        rows, x = np.arange(int(T), int(T + high)), np.arange(W) + ox
+        rows = rows[(rows >= oy) & (rows < oy + H)]
+        track, bar, teeth, fish, flower = (np.array(self.skin[k], np.float32) for k in ("track", "bar", "teeth", "fish", "flower"))
+        at = (x - L) / span
+        for y in rows.tolist():
+            v = (y - T) / high
+            light = 0.62 + 0.38 * math.sin(math.pi * (0.15 + 0.8 * v)) + (0.16 if 0.5 < v < 0.68 else 0)
+            line = np.where((at >= 0)[:, None], track * light, img[y - oy])
+            on = np.abs(at - self.pos) <= self.width / 2
+            line[on] = bar * light * (1 if inside else 0.5)
+            line[on & (np.abs(np.abs(at - self.pos) - self.width / 2) < 0.007)] = (30, 22, 26)
+            away = (self.fish if self.skin["decorated"] == "fish" else self.pos)
+            tooth = np.abs(((at - away) * 55) % 1 - 0.5) * 2                       # pointed teeth from above and below
+            jaw = (np.abs(at - away) < 0.085) & (np.abs(at - away) > 0.014)
+            line[jaw & ((tooth > 0.25 + 1.6 * v) | (tooth > 0.25 + 1.6 * (1 - v)))] = teeth
+            line[np.abs(at - self.fish) < 0.008 - 0.004 * v] = fish * (0.85 + 0.3 * light)
+            line[(at >= 0) & (np.minimum(at, 1 - at) < 0.045)] = flower * (0.7 + 0.3 * math.sin(v * 9))
+            line[at > 1] = img[y - oy][at > 1]
+            img[y - oy] = np.clip(line, 0, 255)
+
+    def pendulum(self):
+        return 0.5 + 0.44 * math.sin(2 * math.pi * self.t / self.swing)
+
+    # --- behaviour ---------------------------------------------------------------------
+    def _advance(self):
+        now = self.clock.now()
+        if now - self.t > 10:          # e.g. paused for a while
+            self.t = now - 10
+        while self.t < now:
+            step = min(1 / 240, now - self.t)
+            self.t += step
+            if step < 1e-9:
+                break
+            while self.queue and self.queue[0][0] <= self.t:
+                self._button(self.queue.pop(0)[1])
+            if self.state == "wait" and self.t >= self.ready and self.bites:
+                self._prompt()
+            elif self.state == "reel":
+                self._physics(step)
+
+    def _button(self, down):
+        if self.clicks and self.state == "reel" and down != self.down and self.unlocked:
+            on = abs(self.fish - self.pos) <= self.width / 2
+            self.hits += on
+            self.progress += 0.002 if on else 0
+        if down and not self.down:
+            self.pressed_at, self.cancelled = self.t, False
+            if self.metronome and self.state == "reel" and self.t - self.hooked > 1.2:
+                over = next((c for c in self.sections if abs(self.pendulum() - c) <= self.section), None)
+                if over is not None:
+                    # Clicking again within the same pass is allowed, but only the first one pays.
+                    if self.last_section is None or self.last_section[0] != over or self.t - self.last_section[1] > self.swing * 0.2:
+                        self.hits += 1
+                        self.progress += 0.01
+                        self.width = min(0.9, self.width + 0.005)
+                    self.last_section = (over, self.t)
+                else:
+                    self.off_beat += 1
+                    self.progress -= 0.05
+            if self.state == "shake" and math.hypot((self.cursor[0] - self.prompt[0]) * 16, (self.cursor[1] - self.prompt[1]) * 9) < 0.55:
+                self._shaken()
+            elif self.state in ("wait", "shake"):                # anywhere else: the line comes back in
+                self.state, self.cancelled, self.recasts = "idle", True, self.recasts + 1
+        elif self.down and not down and self.state == "idle" and not self.cancelled and self.t - self.pressed_at > 0.09 and self.t >= self.free_at:
+            self.casts.append(self.cast_level())
+            self.cast_shown = (self.casts[-1], self.t + 0.08)
+            self.state, self.ready, self.shakes = "wait", self.t + 0.5, 3
+        self.down = down
+
+    def cast_level(self):
+        """Goes up and down for as long as the mouse is held."""
+        p = (self.t - self.pressed_at) * self.cast_speed % 2
+        p = 2 - p if p > 1 else p
+        return 0.5 - 0.5 * math.cos(math.pi * p) if self.cast_curve else p
+
+    def _draw_cast(self, img):
+        holding = self.down and self.state == "idle" and not self.cancelled and self.t >= self.free_at
+        if not holding and not (self.cast_shown and self.t < self.cast_shown[1]):
+            return
+        full = self.cast_level() if holding else self.cast_shown[0]
+        x, y, w, h = self.cast_at[0] * self.W, self.cast_at[1] * self.H, *self.cast_at[2:]
+        ox, oy = self.origin
+        a, b, c, d = (max(0, int(round(v))) for v in (x - ox, x + w - ox, y - oy, y + h - oy))
+        img[c:d, a:b] = (img[c:d, a:b] * 0.45).astype(np.uint8)
+        self._rect(img, x, y + h * (1 - full), x + w, y + h, (246, 246, 244))
+        green = max(0, int(round(y + h * 0.045 - oy)))
+        img[c:green, a:b] = (img[c:green, a:b] * 0.3 + np.array((62, 178, 70)) * 0.7).astype(np.uint8)
+
+    def _prompt(self):
+        self.state = "shake"
+        self.prompt = (self.rng.uniform(0.28, 0.72), self.rng.uniform(0.22, 0.66))
+
+    def _shaken(self):
+        self.shakes -= 1
+        if self.shakes > 0:
+            self._prompt()
+            return
+        self.state = "reel"
+        self.pos, self.vel, self.width = 0.5, 0.0, self.full_width
+        self.unlocked, self.ray_at, self.last_section = False, 0.0, None
+        self.items, self.next_item, self.boost_at, self.held_since = [], self.t + 2.2, -9.0, None
+        self.hooked, self.marks, self.next_volley = self.t, [], self.t + 0.3
+        self.fish, self.goal, self.swim, self.next_goal = 0.5, 0.5, 0.25, self.t + 0.6
+        self.progress, self.notes, self.next_note, self.gap, self.run = 0.3 if self.lanes else 0.06, [], self.t + 0.8, 2.0, 0
+        self.spot, self.next_spot, self.stunned = None, self.t + 0.5, 0.0
+
+    def _swim(self):
+        """As measured: it shoots off and slows down. A new movement every 2 to 5.1 x Resilience seconds, lasting 1.3 to 3.5 x."""
+        a, b, at, long = self.tween
+        self.fish = a + (b - a) * (1 - (1 - min(1.0, (self.t - at) / long)) ** 3)
+        if self.t - self.moved < self.rng.uniform(2, 5.1) * self.calm:
+            return
+        step = self.rng.choice((-1, 1)) * self.rng.uniform(0.25, 1) * (0.17 + 0.4 / (1 + self.calm * 1.6))
+        to = self.fish + step if 0.03 < self.fish + step < 0.97 else self.fish - step
+        self.tween, self.moved = [self.fish, max(0.03, min(0.97, to)), self.t, self.rng.uniform(1.3, 3.5) * self.calm], self.t
+
+    def _song(self, dt):
+        if self.t >= self.next_item:
+            for lane in self.rng.sample(range(4), 1 if self.rng.random() < 0.85 else 2):
+                self.items.append((lane, self.t + 1.15))
+            self.next_item = self.t + self.rng.choice((0.2, 0.3, 0.4))
+        for n in [n for n in self.items if self.t - n[1] > 0.1]:
+            self.items.remove(n)
+            self.misses += 1
+            self.progress -= 0.012
+        if self.progress >= 1 or self.progress <= 0:
+            self.caught += self.progress >= 1
+            self.lost += self.progress <= 0
+            self.landed_at = self.t
+            self.items, self.state, self.free_at = [], "idle", self.t + self.lockout
+
+    def _physics(self, dt):
+        if self.lanes:
+            return self._song(dt)
+        if self.t - self.hooked < 1.2 or not self.unlocked:      # the bar and the fish are locked at first
+            if self.measured:
+                since = min(1.65, self.t - self.hooked)
+                self.progress = 0.185 * (1 - math.exp(-1.7 * since)) / (1 - math.exp(-1.7 * 1.65))
+                self.unlocked = since >= 1.65
+                self.tween = [0.5, 0.5, self.t, 1.0]             # from, to, start, how long
+                self.moved = self.t - 2 * self.calm + 0.15
+                return
+            self.progress += 0.12 * dt
+            self.unlocked = self.t - self.hooked >= 1.2 and self.progress >= 0.2
+            self.next_goal = max(self.next_goal, self.t + 0.1)
+            self.next_volley = max(self.next_volley, self.t + 0.3)
+            self.next_note = max(self.next_note, self.t + 0.5)
+            self.next_spot = max(self.next_spot, self.t + 0.5)
+            return
+        self.vel += (self.push if self.down else -self.fall) * dt
+        self.vel = max(-1.6, min(1.6, self.vel))
+        if self.parry:
+            if self.spot and self.t > self.spot[1]:
+                self.misses += 1
+                self.spot, self.stunned = None, self.t + 2
+                self.progress *= 0.88
+            if not self.spot and self.t >= self.next_spot:
+                self.spot, self.next_spot = (self.rng.uniform(0.08, 0.92), self.t + 1.4, False), self.t + self.rng.uniform(8, 15)
+            if self.t < self.stunned:
+                self.vel = 0.0
+        self.pos += self.vel * dt
+        half = self.width / 2
+        if self.pos < half or self.pos > 1 - half:
+            self.pos = min(max(self.pos, half), 1 - half)
+            self.vel *= -0.35
+        resonance = self.aria and self.run >= 7
+        if self.t >= self.next_goal:
+            self.goal, self.swim = self.rng.uniform(0.06, 0.94), self.rng.uniform(0.15, 0.5)
+            self.next_goal = self.t + self.rng.uniform(0.5, 1.6)
+        goal = self.pos if resonance else self.goal
+        if self.metronome:                 # a Moonlight Ray throws the fish to the middle of the bar now and then
+            if self.t >= self.ray_at:
+                if self.ray_at:
+                    self.fish, self.stunned_fish = self.pos, self.t + 0.5
+                    self.progress += 0.05
+                self.ray_at = self.t + self.swing * self.rng.uniform(2, 4)
+            if self.t < self.stunned_fish:
+                goal = self.fish
+        speed = 1.5 if resonance else self.swim
+        if self.measured and goal is self.goal:
+            self._swim()
+        else:
+            self.fish += max(-speed * dt, min(speed * dt, goal - self.fish))
+            if self.measured:
+                self.tween = [self.fish, self.fish, self.t, 1.0]
+        on = abs(self.fish - self.pos) <= half
+        self.history.append(on)
+        self.progress += (0.12 if on else -0.12) * dt * (0.6 if self.aria or self.parry or self.harpoons or self.metronome else 1)
+        if self.items_on:
+            if self.t >= self.next_item:
+                self.items.append([self.rng.uniform(0.06, 0.94), 0.0])
+                self.next_item = self.t + self.rng.uniform(0.8, 1.6)
+            for n in self.items:
+                n[1] += 0.6 * dt
+            for n in [n for n in self.items if n[1] >= 1]:
+                self.items.remove(n)
+                touched = abs(n[0] - self.pos) <= half
+                self.hits += touched != self.rocks
+                self.misses += touched == self.rocks
+                self.progress += (-0.08 if self.rocks else 0.03) if touched else 0
+        if self.ability and self.t - self.boost_at < 6 and on:
+            self.progress += 0.02 * dt
+        if self.hold_need:
+            if self.down and self.held_since is None:
+                self.held_since = self.t
+            elif not self.down and self.held_since is not None:
+                if self.t - self.held_since >= self.hold_need:
+                    self.hits += on
+                    self.progress += 0.05 if on else 0.01
+                self.held_since = None
+        if self.harpoons:
+            if self.t >= self.next_volley:
+                self.next_volley = self.t + 5
+                self.marks += [(self.rng.uniform(0.02, 0.98), self.t + 0.9 + self.rng.uniform(0, 1.5)) for _ in range(self.rng.randint(15, 35))]
+            for m in [m for m in self.marks if self.t >= m[1]]:
+                self.marks.remove(m)
+                if on and abs(m[0] - self.pos) <= half:
+                    self.hits += 1; self.progress += 0.01
+                else:
+                    self.misses += 1
+        if self.aria:
+            if self.t >= self.next_note:
+                self.notes.append([self.rng.uniform(0.08, 0.92), 0.0])
+                self.gap = max(1.0, self.gap - 0.12)
+                self.next_note = self.t + self.gap
+            for n in self.notes:
+                n[1] += 0.62 * dt
+            for n in [n for n in self.notes if n[1] >= 1]:
+                self.notes.remove(n)
+                if abs(n[0] - self.pos) <= half:
+                    self.hits += 1; self.run += 1; self.progress += 0.03
+                else:
+                    self.misses += 1; self.run = 0; self.progress -= 0.10
+        if self.progress >= 1 or self.progress <= 0:
+            self.caught += self.progress >= 1
+            self.lost += self.progress <= 0
+            self.landed_at = self.t
+            self.state, self.free_at = "idle", self.t + self.lockout   # catch message
