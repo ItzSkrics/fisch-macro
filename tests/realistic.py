@@ -111,6 +111,12 @@ class RealSim(Simulator):
         P, Q, py = self.W / 2 - 279 * k, self.W / 2 + 279 * k, y + 77 * k
         self.blend(img, P, py - 7 * k, Q, py + 7 * k, *empty)
         self.across(img, P, py - 7 * k, P + (Q - P) * max(0, min(1, self.progress)), py + 7 * k, fill)
+        full = (Q - P) * max(0, min(1, self.progress))
+        slide = P + (self.t * 90 * k) % (560 * k)                # a red stripe slides over the filled part
+        for j in range(int(14 * k)):
+            a = slide - j
+            if P < a and a + 11 * k < P + full:
+                self._rect(img, a, py - 7 * k + j, a + 11 * k, py - 6 * k + j, (205, 80, 66))
         self._text(img, self.W / 2, y + 118 * k, 250 * k, 22 * k, 20, (190, 200, 235))
         self._extras(img, at)
 

@@ -1,5 +1,8 @@
 # What's new
 
+## 1.10.1
+- Catches at night, or with a stripe on the progress bar, are no longer counted as lost.
+
 ## 1.10.0
 - Lullaby reads the real, round metronome and clicks on the lit parts.
 - Pinion's Aria finds its light, pastel reel bar.

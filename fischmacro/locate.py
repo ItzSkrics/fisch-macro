@@ -187,32 +187,35 @@ def read_progress(strip):
     """0..1, or None when no progress bar is there."""
     if not strip.size:
         return None
+    # Only the middle rows: at night the scenery above and below looks like an empty bar.
+    high = strip.shape[0]
+    strip = strip[round(high * 0.3):max(round(high * 0.3) + 1, round(high * 0.7))]
     white, dark = strip.min(axis=2) >= 200, _dark(strip)
     values = []
     for row in np.flatnonzero((white | dark).mean(axis=1) >= 0.93):
         spans = runs(white[row], max_gap=2)
         if not spans:
             values.append(0.0)
-        elif spans[0][0] <= 3 and white[row, spans[0][1]:].mean() < 0.02 if spans[0][1] < white.shape[1] else spans[0][0] <= 3:
+        elif spans[0][0] <= 3 and not white[row, spans[0][1]:].any() if spans[0][1] < white.shape[1] else spans[0][0] <= 3:
             values.append(spans[0][1] / white.shape[1])
-    if values:
-        return max(values)                 # at night the rows beside the bar look like an empty bar
-    return _coloured_progress(strip)
+    return max(values) if values else _coloured_progress(strip)
 
 
 def _coloured_progress(strip):
-    """The same for a skin's own colours: a light part that changes slowly, then one clear step to something darker."""
-    h, n = strip.shape[:2]
-    if h < 6 or n < 80:
+    """The same for a skin's own colours, or with a stripe sliding over it: a light part that changes slowly, then one
+    clear step to something darker."""
+    n = strip.shape[1]
+    if n < 80:
         return None
-    line = np.median(strip[round(h * 0.32):max(round(h * 0.32) + 2, round(h * 0.68))], axis=0).astype(np.float32)
+    line = np.median(strip, axis=0).astype(np.float32)
     k = max(3, n // 80)
     total = np.concatenate((np.zeros((1, 3), np.float32), np.cumsum(line, axis=0)))
     mean = (total[k:] - total[:-k]) / k
     drop = mean[:-k].max(axis=1) - mean[k:].max(axis=1)            # at column i + k
     if not len(drop) or drop.max() < 45:
         return None
-    at = int(np.flatnonzero(drop >= drop.max() - 1)[0]) + k
+    at = int(np.flatnonzero(drop >= max(45, drop.max() * 0.6))[-1])            # the last clear step: a stripe has one too
+    at = at + int(drop[at - min(at, 2 * k):at + 1].argmax()) - min(at, 2 * k) + k
     left, right = line[2:max(4, at - 2)], line[at + 2:]
     if np.median(left.max(axis=1)) < 150 or (len(right) and np.median(right.max(axis=1)) > np.median(left.max(axis=1)) - 40):
         return None

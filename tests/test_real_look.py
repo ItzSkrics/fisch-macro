@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from fischmacro.dial import SPAN, Dial, dial_area
-from fischmacro.locate import SEARCH
+from fischmacro.locate import SEARCH, progress_area, read_progress
 from fischmacro.modes import load_modes
 from fischmacro.shapes import learn_shape, locate_mirrored
 from helpers import FakeClock
@@ -18,6 +18,8 @@ def test_every_mode_catches_fish_on_a_real_looking_screen(mode):
     engine, sim, logs = play(mode, "player", seconds=60)
     print(mode, sim.caught, sim.lost, sim.hits, sim.misses, sim.off_beat)
     assert sim.lost == 0 and sim.caught >= (2 if mode == "pinions_aria" else 3), logs
+    if mode != "tranquility":
+        assert abs(engine.stats["caught"] - sim.caught) <= 1 and not engine.stats["lost"]
 
 
 @pytest.mark.parametrize("scene", ["day", "snow"])
@@ -74,3 +76,21 @@ def test_dial_position_is_exact():
             assert x is not None and len(lit) == 3
             off.append(abs(x - sim.pendulum()) * SPAN)
     assert np.percentile(off, 95) < 2.5
+
+
+@pytest.mark.parametrize("rod", ["normal", "lullaby", "aria"])
+@pytest.mark.parametrize("scene", ["day", "night", "player", "fog", "snow"])
+def test_progress_is_read_with_a_stripe_on_it(rod, scene):
+    """At night the dark scenery beside the bar was taken for an empty bar, so every catch counted as lost."""
+    clock = FakeClock()
+    sim = RealSim(clock, rod=rod, scene=scene, size=(2560, 1369), metronome=rod == "lullaby", aria=rod == "aria")
+    sim.shakes = 1; sim._shaken()
+    h = 27 * sim.k * 0.72
+    box = progress_area([sim.x0 / sim.W, (sim.y - h) / sim.H, (sim.x0 + sim.L) / sim.W, (sim.y + h) / sim.H], sim.W / sim.H)
+    right = seen = 0
+    for i in range(80):
+        clock.sleep(0.05); sim.grab([0.4, 0.4, 0.5, 0.5]); sim.progress = 0.1 + i / 100
+        value = read_progress(sim.grab(box))
+        seen += value is not None
+        right += value is not None and abs(value - sim.progress) < 0.03
+    assert seen >= 60 and right >= seen * 0.95, (right, seen)
