@@ -10,9 +10,9 @@ import threading
 import numpy as np
 
 COLOURS = {"fish": "#434B5B", "bar": "#F1F1F1", "bar_off": "#6E161A", "shake_colour": "#FFFFFF",
-           "note": "#F2C14E", "note_alt": None, "mark": "#FF4D4D", "pendulum": "#FFE08A", "section": "#7AD7FF"}
+           "note": "#F2C14E", "note_alt": None, "mark": "#FF4D4D"}
 LAYOUT = {"reel": [0.30, 0.840, 0.70, 0.8771], "notes_area": [0.30, 0.45, 0.70, 0.838], "shake": [0.2, 0.1, 0.8, 0.74],
-          "marks_area": [0.30, 0.76, 0.70, 0.835], "metronome_area": [0.30, 0.74, 0.70, 0.80]}
+          "marks_area": [0.30, 0.76, 0.70, 0.835]}
 _rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
 
 
@@ -194,16 +194,39 @@ class Simulator:
         if 2.0 <= since < 6:
             self._text(img, 0.5 * W, (0.33 - 0.02 * since) * H, 0.09 * W, 0.024 * H, 11, (255, 255, 255))
 
+    def blend(self, img, a, b, c, d, colour, alpha):
+        ox, oy = self.origin
+        a, c, b, d = (max(0, int(round(v))) for v in (a - ox, c - ox, b - oy, d - oy))
+        part = img[b:d, a:c]
+        if part.size:
+            part[:] = (part * (1 - alpha) + np.array(colour) * alpha).astype(np.uint8)
+
     def _draw_lanes(self, img):
-        W, H, line = self.W, self.H, 0.80
-        self._rect(img, 0.36 * W, 0.08 * H, 0.64 * W, 0.92 * H, (18, 18, 28))
-        for k in range(4):
-            x = (0.395 + 0.07 * k) * W
-            self._rect(img, x - 30, line * H - 9, x + 30, line * H + 9, (84, 86, 104))
+        self.blend(img, 0, 0, self.W, self.H, (0, 0, 4), 0.72)
+        colours = ((74, 226, 226), (140, 108, 255), (232, 226, 140), (250, 118, 190))
+        r = 0.0345 * self.W
+        for i, c in enumerate(colours):
+            x = (0.304 + 0.126 * i) * self.W
+            self.blend(img, x - 0.054 * self.W, 0, x + 0.054 * self.W, self.H, c, 0.10)
+            self._circle(img, x, 0.88 * self.H, r, c, None)
         for lane, lands in self.items:
-            x, y = (0.395 + 0.07 * lane) * W, (line - (lands - self.t) * 0.62) * H
-            if 0.08 * H < y < 0.92 * H:
-                self._rect(img, x - 30, y - 9, x + 30, y + 9, ((250, 120, 170), (120, 200, 250))[lane % 2])
+            x, y = (0.304 + 0.126 * lane) * self.W, (0.88 - (lands - self.t) * 0.62) * self.H
+            c = colours[lane]
+            self._circle(img, x, y, r, c, tuple(int(v * 0.6) for v in c))
+        if int(self.t * 2) % 3 == 0:
+            self._text(img, 0.49 * self.W, 0.38 * self.H, 0.12 * self.W, 0.045 * self.H, 7, (20, 240, 180))
+
+    def _circle(self, img, cx, cy, r, ring, fill):
+        ox, oy = self.origin
+        a, b, c, d = max(0, int(cx - r - ox)), max(0, int(cy - r - oy)), min(img.shape[1], int(cx + r - ox) + 1), min(img.shape[0], int(cy + r - oy) + 1)
+        if a >= c or b >= d:
+            return
+        yy, xx = np.mgrid[b:d, a:c]
+        far = np.hypot(xx + ox + 0.5 - cx, yy + oy + 0.5 - cy) / r
+        part = img[b:d, a:c]
+        if fill:
+            part[far < 0.84] = fill
+        part[(far >= 0.82) & (far <= 1)] = ring
 
     def _draw_reel(self, img):
         if self.lanes:
@@ -211,6 +234,8 @@ class Simulator:
         x0, y0, x1, y1 = LAYOUT["reel"]
         L, T, R, B = x0 * self.W, y0 * self.H, x1 * self.W, y1 * self.H
         span = R - L
+        if self.metronome:
+            self._draw_dial(img, (L + R) / 2, (T + B) / 2, span)
         self._rect(img, L, T, R, B, self.skin.get("track", (22, 24, 30)))
         high = B - T
         P, Q, y = L + 0.231 * span, R - 0.231 * span, (T + B) / 2 + high * 1.426
@@ -235,11 +260,6 @@ class Simulator:
         for k, (x, y) in enumerate(self.items):
             p, q = L + x * span, (0.45 + y * 0.388) * self.H
             self._rect(img, p - 9, q - 16, p + 9, q, (90, 200, 120) if k % 2 == 0 or self.rocks else (235, 120, 60))
-        if self.metronome:
-            for c in self.sections:
-                self._rect(img, L + (c - self.section) * span, 0.76 * self.H, L + (c + self.section) * span, 0.785 * self.H, _rgb(COLOURS["section"]))
-            p = L + self.pendulum() * span
-            self._rect(img, p - 3, 0.745 * self.H, p + 3, 0.795 * self.H, _rgb(COLOURS["pendulum"]))
         f = L + self.fish * span
         self._rect(img, f - 2, T, f + 2, B, self.skin.get("fish", _rgb(COLOURS["fish"])))
         if self.skin.get("decorated"):
@@ -273,6 +293,32 @@ class Simulator:
             line[(at >= 0) & (np.minimum(at, 1 - at) < 0.045)] = flower * (0.7 + 0.3 * math.sin(v * 9))
             line[at > 1] = img[y - oy][at > 1]
             img[y - oy] = np.clip(line, 0, 255)
+
+    def _draw_dial(self, img, cx, y, long):
+        """The Lullaby metronome as on a real picture: a half circle around a point just under the middle of the bar."""
+        ox, oy = self.origin
+        cy, R = y + 0.024 * long, 0.203 * long
+        a, b, c, d = int(cx - R * 1.4 - ox), int(cy - R * 1.4 - oy), int(cx + R * 1.4 - ox), int(cy - oy)
+        a, b, c, d = max(0, a), max(0, b), min(img.shape[1], c), min(img.shape[0], d)
+        if a >= c or b >= d:
+            return
+        yy, xx = np.mgrid[b:d, a:c]
+        dx, dy = xx + ox + 0.5 - cx, cy - (yy + oy + 0.5)
+        r, th = np.hypot(dx, dy) / R, np.degrees(np.arctan2(dx, dy))
+        part = img[b:d, a:c]
+        glow = (r > 1) & (r < 1.38)
+        part[glow] = (part[glow] * 0.5 + np.stack((150 + 60 * np.sin(th[glow] / 9), 150 + 50 * np.cos(th[glow] / 14), np.full(glow.sum(), 235)), axis=1) * 0.5).astype(np.uint8)
+        moon = r < 0.76
+        part[moon] = (205 + 26 * np.sin(dx[moon] / 19) * np.cos(dy[moon] / 23))[:, None].astype(np.uint8)
+        part[(r >= 0.76) & (r <= 1)] = (8, 8, 10)
+        for s in self.sections:
+            part[(r >= 0.76) & (r <= 1.0) & (np.abs(th - (s - 0.5) * 160) < self.section * 160)] = (214, 202, 192)
+        # The hand: a metal cone from near the middle to just outside the ring.
+        t = math.radians((self.pendulum() - 0.5) * 160)
+        along, side = dx * math.sin(t) + dy * math.cos(t), dx * math.cos(t) - dy * math.sin(t)
+        along, side = along / R, side / R
+        hand = (along > 0.3) & (along < 1.26) & (np.abs(side) < 0.20 - 0.115 * along)
+        part[hand] = np.where(np.sin(along[hand] * 40)[:, None] > 0.1, (206, 206, 212), (92, 92, 100)).astype(np.uint8)
 
     def pendulum(self):
         return 0.5 + 0.44 * math.sin(2 * math.pi * self.t / self.swing)

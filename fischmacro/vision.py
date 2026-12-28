@@ -54,12 +54,15 @@ def find_reel(strip, fish, bars, tol):
     if not width or not strip.shape[0]:
         return result
 
-    cover = match(strip, fish, tol).mean(axis=0)
-    # The marker is a thin upright line. Anything wide is scenery of a similar colour.
-    spans = [s for s in runs(cover >= 0.4, max_gap=2) if s[1] - s[0] <= width * 0.08]
-    if spans:
-        s, e = max(spans, key=lambda r: cover[r[0]:r[1]].sum())
-        result.fish = (s + e) / 2 / width
+    # The marker is a thin upright line. Anything wide is scenery of a similar colour: over something bright, the
+    # see-through track gets nearly the same grey, so the closest match is tried first.
+    for near in sorted({min(8, tol), tol}):
+        cover = match(strip, fish, near).mean(axis=0)
+        spans = [s for s in runs(cover >= 0.4, max_gap=2) if s[1] - s[0] <= max(4, width * 0.025)]
+        if spans:
+            s, e = max(spans, key=lambda r: cover[r[0]:r[1]].mean() * min(1, (r[1] - r[0]) / (width * 0.008)))
+            result.fish = (s + e) / 2 / width
+            break
 
     mask = np.zeros(strip.shape[:2], bool)
     for colour in bars:
@@ -82,7 +85,7 @@ def on_track(strip, s, e):
     beside = np.concatenate((strip[:, :max(0, s - 2)], strip[:, e + 2:]), axis=1)
     if beside.shape[1] < width * 0.06:
         return True                        # the bar fills the track, so there is nothing to compare with
-    return (np.median(beside, axis=0).max(axis=1) <= 75).mean() >= 0.6
+    return (np.median(beside, axis=0).max(axis=1) <= 84).mean() >= 0.6
 
 
 def flat_bar(strip):

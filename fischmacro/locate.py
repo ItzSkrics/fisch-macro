@@ -28,7 +28,7 @@ class Layout:
         if self.fish:
             out["fish"] = self.fish
         # Extra areas sit above the track, with the same left and right ends.
-        for key, tall in (("notes_area", 0.39), ("marks_area", 0.10), ("metronome_area", 0.14)):
+        for key, tall in (("notes_area", 0.39), ("marks_area", 0.10)):
             out[key] = [x0, round(max(0.0, y0 - tall), 5), x1, round(y0 - 0.005, 5)]
         return out
 
@@ -195,4 +195,25 @@ def read_progress(strip):
             values.append(0.0)
         elif spans[0][0] <= 3 and white[row, spans[0][1]:].mean() < 0.02 if spans[0][1] < white.shape[1] else spans[0][0] <= 3:
             values.append(spans[0][1] / white.shape[1])
-    return max(values) if values else None      # at night the rows beside the bar look like an empty bar
+    if values:
+        return max(values)                 # at night the rows beside the bar look like an empty bar
+    return _coloured_progress(strip)
+
+
+def _coloured_progress(strip):
+    """The same for a skin's own colours: a light part that changes slowly, then one clear step to something darker."""
+    h, n = strip.shape[:2]
+    if h < 6 or n < 80:
+        return None
+    line = np.median(strip[round(h * 0.32):max(round(h * 0.32) + 2, round(h * 0.68))], axis=0).astype(np.float32)
+    k = max(3, n // 80)
+    total = np.concatenate((np.zeros((1, 3), np.float32), np.cumsum(line, axis=0)))
+    mean = (total[k:] - total[:-k]) / k
+    drop = mean[:-k].max(axis=1) - mean[k:].max(axis=1)            # at column i + k
+    if not len(drop) or drop.max() < 45:
+        return None
+    at = int(np.flatnonzero(drop >= drop.max() - 1)[0]) + k
+    left, right = line[2:max(4, at - 2)], line[at + 2:]
+    if np.median(left.max(axis=1)) < 150 or (len(right) and np.median(right.max(axis=1)) > np.median(left.max(axis=1)) - 40):
+        return None
+    return at / n if (np.abs(np.diff(left, axis=0)).max(axis=1) < 14).mean() > 0.85 else None

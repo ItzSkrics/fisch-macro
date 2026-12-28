@@ -50,7 +50,9 @@ class AriaReeler(AreaReeler):
         target, self.going_for = plan(
             reel.fish, bar.rest(now), bar.width, [(n.x, self.tracker.eta(n, now)) for n in coming],
             margin=s["note_margin"] / 100, cross_time=cross, lead=s["note_lead"] / 1000,
-            priority=s["note_priority"], resonance=self.resonance)
+            priority=s["note_priority"], resonance=self.resonance,
+            # A miss costs a tenth. Being away from the fish for a whole crossing costs more, which a nearly lost fish can't take.
+            far=0.3 if self.progress is not None and self.progress < 0.35 else 9)
         return target
 
     def live(self):

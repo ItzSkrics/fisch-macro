@@ -16,7 +16,7 @@ doesn't start, the old one comes back. Turn it off under App, **Update by itself
 Put your rod in your hand, stand by the water and press **F6**. During the first catches the macro:
 - finds the reel bar on your screen, at any window size, and measures its colours;
 - measures how your bar moves and how fast the game reacts, and keeps tuning after every catch;
-- learns what notes, harpoon marks and the metronome look like in the special modes.
+- learns what notes and harpoon marks look like in the special modes.
 
 It remembers all of it. Each mode keeps its own tuning, so it also adapts to each rod. If something seems off, use
 **Forget what it learned** under Tuning, Calibration. To do it by hand instead, mark things on that page, or turn off
@@ -52,8 +52,8 @@ the shape of the fish marker, and ignores what lies in front. If the reel sits i
 it by hand in Calibration.
 
 ## Experimental modes
-Every mode except Normal is experimental: the rules come from the Fisch wiki and guides, and the modes were only tested on
-a simulated reel. To get one tuned, equip the rod, press **Record a reel** under Tuning, Calibration and catch one fish by hand.
+Every mode except Normal is experimental. Lullaby, Pinion's Aria and Tranquility were built from real pictures of their
+minigames; the others from the Fisch wiki and guides. All of them were only tested on a simulated reel. To get one tuned, equip the rod, press **Record a reel** under Tuning, Calibration and catch one fish by hand.
 
 ## If something is off
 | What you see | Try |
@@ -65,7 +65,7 @@ a simulated reel. To get one tuned, equip the rod, press **Record a reel** under
 | Nothing is found | Close Roblox's console (F9), then Forget what it learned |
 
 ## Not tested or not included
-- Normal mode has caught fish in the real game. Every other mode was only tested on a simulated minigame.
+- Normal mode has caught fish in the real game. Every other mode was only tested on a simulated minigame, drawn like real screenshots.
 - The Mini view's place on the screen hasn't been checked on a real Windows PC.
 - No selling, appraising, totems, movement or catch-message reading.
 
@@ -75,13 +75,14 @@ settings, calibration and profiles. Add its rods to `rods.py`. `normal.py` is th
 
 | File | Job |
 | --- | --- |
-| `vision.py`, `skins.py`, `locate.py` | Pixels in, positions out |
-| `learn.py`, `lanes.py` | Learning what notes, items and the music game look like |
+| `vision.py`, `shapes.py`, `skins.py`, `locate.py` | Pixels in, positions out |
+| `learn.py` | Learning what notes and items look like |
+| `lanes.py` | Tranquility: the rings, the falling notes, when to press |
 | `control.py`, `notes.py` | When to hold the mouse; which note to go for |
 | `fishing.py` | The cast, shake, reel loop |
 | `engine.py` | Running, pausing, stopping, errors |
 | `castmeter.py` | Finding the cast meter and letting go in the green |
-| `metronome.py` | Lullaby: reading the swing and planning the clicks |
+| `dial.py`, `metronome.py` | Lullaby: reading the round metronome, planning the clicks |
 | `config.py`, `schema.py` | Saved settings and their validation |
 | `windows.py` | The only Windows-specific file |
 | `update.py` | Getting new versions from GitHub |

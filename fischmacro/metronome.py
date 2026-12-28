@@ -6,31 +6,6 @@ also moves the bar. So the pendulum's swing is predicted, and the next two holds
 """
 import numpy as np
 
-from .vision import match, runs
-
-
-def read_metronome(area, pendulum, section, tol):
-    """Returns (pendulum x or None, [(left, right), ...]) as fractions of the area's width."""
-    h, w = area.shape[:2]
-    if not h or not w:
-        return None, []
-    column = match(area, pendulum, tol).sum(axis=0)
-    spans = [s for s in runs(column >= 2, max_gap=2) if s[1] - s[0] <= w * 0.15]
-    x = None
-    if spans:
-        s, e = max(spans, key=lambda r: column[r[0]:r[1]].sum())
-        x = (s + e) / 2 / w
-    lit = [s for s in runs(match(area, section, tol).sum(axis=0) >= 2, max_gap=2)]
-    if spans:                              # the pendulum hides part of the section it is over
-        joined = []
-        for r in lit:
-            if joined and joined[-1][1] <= s + 3 and r[0] >= e - 3 and r[0] - joined[-1][1] <= (e - s) + 6:
-                joined[-1][1] = r[1]
-            else:
-                joined.append(r)
-        lit = joined
-    return x, [(a / w, b / w) for a, b in lit if b - a >= w * 0.01]
-
 
 class Pendulum:
     """Learns the swing and predicts where the pendulum will be. Falls back to plain motion until it knows."""
@@ -42,6 +17,7 @@ class Pendulum:
         self.wave = None                   # speed, middle, sine part, cosine part, moment
         self.tempo = tempo                 # (speed, middle, reach) of the last reel: then only the moment is unknown
         self.fitted = -9.0
+        self.beat = None                   # length of one swing, for a swing that isn't smooth: it is simply repeated
         self.low, self.high = 1.0, 0.0
         self.inside, self.used = None, False       # the section it is over, and whether that pass got its click
 
@@ -61,6 +37,7 @@ class Pendulum:
         if now - self.fitted > (0.1 if self.wave is None else 0.3) and len(self.t) > 7:
             self.fitted = now
             self._fit()
+            self.beat = None if self.wave else self._repeat()
 
     def _fit(self):
         t, x = np.array(self.t), np.array(self.x)
@@ -105,9 +82,22 @@ class Pendulum:
             keep = max(0, len(self.t) - 25)
             self.t, self.x = self.t[keep:], self.x[keep:]
 
+    def _repeat(self):
+        """The shortest time after which the movement starts over, if it does."""
+        t, x = np.array(self.t), np.array(self.x)
+        span = t[-1] - t[0]
+        if span < 1.2 or np.ptp(x) < 0.12:
+            return None
+        errors = []
+        for beat in np.geomspace(0.6, min(6.0, span / 1.25), 90):
+            late = t >= t[0] + beat
+            errors.append((np.abs(np.interp(t[late] - beat, t, x) - x[late]).mean(), beat))
+        lowest = min(errors)[0]
+        return next(b for e, b in errors if e <= max(0.012, lowest * 1.15)) if lowest < 0.03 else None
+
     @property
     def known(self):
-        return self.wave is not None and bool(self.sections)
+        return (self.wave is not None or self.beat is not None) and bool(self.sections)
 
     def seen(self, now):
         return bool(self.t) and now - self.t[-1] < 0.3
@@ -118,6 +108,10 @@ class Pendulum:
         if self.wave:
             w, c, a, b, t0 = self.wave
             return c + a * np.sin(w * (t - t0)) + b * np.cos(w * (t - t0))
+        if self.beat:
+            last = self.t[-1]
+            back = np.where(t > last, t - self.beat * np.ceil((t - last) / self.beat), t)
+            return np.interp(back, self.t, self.x)
         if len(self.t) < 3:
             return np.full(t.shape, np.nan)
         k = max(0, len(self.t) - 5)

@@ -79,7 +79,7 @@ def snapshot(path):
 
 
 def test_only_a_higher_number_is_newer(here, github):
-    for version, expected in ((VERSION, None), ("1.0.0", None), ("1.10.0", "1.10.0"), ("99.0", "99.0"), ("rubbish", None)):
+    for version, expected in ((VERSION, None), ("1.0.0", None), ("1.99.0", "1.99.0"), ("99.0", "99.0"), ("rubbish", None)):
         github.files = folder(None, version)
         assert update.newer() == expected
     (here / ".git").mkdir()

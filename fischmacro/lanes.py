@@ -1,159 +1,150 @@
-"""Plays a four-lane music game: notes move along lanes towards a line, and each lane has a key.
+"""Plays Tranquility's music game: four coloured rings in a row, and filled rings falling onto them, one key per lane.
 
-Nothing about its look is known beforehand. The lanes, the direction, the speed, the note colours and the
-line are worked out from how the notes move, so any skin of the game should do.
+The look was measured on a real picture. Where the rings are, how large they are, and how fast the notes fall are
+worked out on screen, so any window size and scroll speed will do.
 """
 from __future__ import annotations
 
 import numpy as np
 
-from .learn import _by_colour, moving_blobs
 from .vision import match, runs
 
+COLOURS = ((76, 226, 228), (134, 104, 247), (232, 227, 148), (246, 112, 186))        # cyan, purple, yellow, pink
+AROUND = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+RING = 0.91                                # middle of the ring's thickness, as a share of its radius
 
-class Lanes:
-    def __init__(self, xs, width, speed, line, colours, down):
-        self.xs, self.width, self.speed, self.line = xs, width, speed, line
-        self.colours, self.down = colours, down
-        self.backdrop = None               # how the empty game looks, to recognise it at once next time
-        self.done = [-9.0] * 4             # when the latest pressed note of each lane reaches the line
 
-    def area(self, box):
-        """The part of the window that has to be watched: the lanes, a little before and past the line."""
-        w, h = box[2] - box[0], box[3] - box[1]
-        reach = 0.42
-        y0, y1 = (self.line - reach, self.line + 0.03) if self.down else (self.line - 0.03, self.line + reach)
-        x0, x1 = self.xs[0] - self.width, self.xs[3] + self.width
-        self.part = [max(0.0, x0), max(0.0, y0), min(1.0, x1), min(1.0, y1)]
-        a, b, c, d = self.part
-        return [box[0] + a * w, box[1] + b * h, box[0] + c * w, box[1] + d * h]
+class Rings:
+    REACH = 0.55                           # how much of the window above the rings is watched
 
-    def showing(self, image):
-        """Is this game on screen again? Compares with the backdrop; a few notes in front don't matter."""
-        small = image[::8, ::8].astype(np.int16)
-        if self.backdrop is None or small.shape != self.backdrop.shape:
-            return False
-        return (np.abs(small - self.backdrop).max(axis=2) < 22).mean() > 0.7
+    def __init__(self, xs, radius, line, aspect):
+        self.xs, self.radius, self.line = xs, radius, line           # window fractions; the radius counts in widths
+        self.tall = radius * aspect                                  # the same radius, counted in window heights
+        self.down = line > 0.5
+        self.speed, self.samples, self.before = None, [], None
+        self.notes = [[], [], [], []]                                # per lane: when each note lands, and whether it was played
+        self.gone = None
 
-    def remember(self, image):
-        small = image[::8, ::8].astype(np.int16)
-        self.backdrop = small if self.backdrop is None or small.shape != self.backdrop.shape else np.median(
-            np.stack((self.backdrop, small, self.last)), axis=0).astype(np.int16)
-        self.last = small
+    def area(self):
+        a = self.line - self.REACH if self.down else self.line - 1.25 * self.tall
+        b = self.line + 1.25 * self.tall if self.down else self.line + self.REACH
+        self.box = [max(0.0, self.xs[0] - 1.2 * self.radius), max(0.0, a), min(1.0, self.xs[3] + 1.2 * self.radius), min(1.0, b)]
+        return self.box
+
+    def _y(self, v, h):
+        return self.box[1] + v / h * (self.box[3] - self.box[1])
+
+    def showing(self, image, now):
+        """False once the rings have been gone for a second."""
+        h, w = image.shape[:2]
+        seen = 0
+        for x, colour in zip(self.xs, COLOURS):
+            px = (x + np.sin(AROUND) * self.radius * RING - self.box[0]) / (self.box[2] - self.box[0]) * w
+            py = (self.line + np.cos(AROUND) * self.tall * RING - self.box[1]) / (self.box[3] - self.box[1]) * h
+            spots = image[np.clip(py, 0, h - 1).astype(int), np.clip(px, 0, w - 1).astype(int)]
+            seen += match(spots[None], colour, 60).mean() > 0.5
+        if seen >= 2:                      # a ring can flash in another colour when it is hit
+            self.gone = None
+            return True
+        self.gone = self.gone or now
+        return now - self.gone < 1.0
+
+    def _falling(self, image):
+        """Per lane, the middles of the notes that aren't touching their ring yet."""
+        h, w = image.shape[:2]
+        size = 2 * self.tall / (self.box[3] - self.box[1]) * h       # height of a note in pixels
+        out = []
+        for x, colour in zip(self.xs, COLOURS):
+            m = (x - self.box[0]) / (self.box[2] - self.box[0]) * w
+            half = max(1, int(size * 0.06))
+            strip = np.median(image[:, max(0, int(m) - half):int(m) + half + 1], axis=1)
+            # Down its middle, a note crosses its own outline twice. The filling is see-through, so it isn't used.
+            line = match(strip[None].astype(np.uint8), colour, 48)[0]
+            lines = [(a + b) / 2 for a, b in runs(line, 1) if size * 0.03 <= b - a <= size * 0.3]
+            if self.down:
+                lines.reverse()
+            found = []
+            while lines:
+                front = lines.pop(0)
+                back = next((q for q in lines if abs(abs(q - front) - size * RING) < size * 0.07), None)
+                if back is not None:
+                    lines.remove(back)
+                    found.append(self._y((front + back) / 2, h))
+            sign = 1 if self.down else -1
+            out.append([(self.line - y) * sign for y in found if (self.line - y) * sign > 2.1 * self.tall])
+        return out                         # distances still to go
+
+    def _measure(self, falling, now):
+        if self.before and 0.004 < now - self.before[1] < 0.12:
+            for old, new in zip(*(self.before[0], falling)):
+                for d in new:
+                    steps = [o - d for o in old if o - d > 0]
+                    if steps:
+                        self.samples.append(min(steps) / (now - self.before[1]))
+        self.before = falling, now
+        self.samples = self.samples[-60:]
+        if len(self.samples) >= 6:
+            usual = float(np.median(self.samples))
+            if np.mean(np.abs(np.array(self.samples) - usual) < usual * 0.3) > 0.6:
+                self.speed = usual if self.speed is None or len(self.samples) < 30 else self.speed + (usual - self.speed) * 0.1
 
     def due(self, image, now, ahead):
-        """Lanes whose next note reaches the line within `ahead` seconds."""
-        h, w = image.shape[:2]
-        x0, y0, x1, y1 = self.part
-        mask = np.zeros((h, w), bool)
-        for c in self.colours:
-            mask |= match(image, c, 28)
-        out, seen = [], 0
-        for lane, x in enumerate(self.xs):
-            mid, half = (x - x0) / (x1 - x0) * w, self.width * 0.3 / (x1 - x0) * w
-            rows = mask[:, max(0, int(mid - half)):int(mid + half) + 1].mean(axis=1) >= 0.5
-            for a, b in runs(rows, 2):
-                front = y0 + (b if self.down else a) / h * (y1 - y0)
-                eta = (self.line - front if self.down else front - self.line) / self.speed
-                if eta < -0.05:
-                    continue
-                seen += 1
-                if eta <= ahead and now + eta > self.done[lane] + 0.07:
-                    self.done[lane] = now + eta
-                    out.append(lane)
-        return out, seen
+        """Lanes whose key has to be pressed now."""
+        falling = self._falling(image)
+        self._measure(falling, now)
+        if not self.speed:
+            return []
+        out = []
+        for lane, notes in enumerate(self.notes):
+            for d in falling[lane]:
+                lands = now + d / self.speed
+                same = min(notes, key=lambda n: abs(n[0] - lands), default=None)
+                if same and abs(same[0] - lands) < 0.05:
+                    if not same[1]:
+                        same[0] += (lands - same[0]) * 0.35
+                else:
+                    notes.append([lands, False, 0])
+                    same = notes[-1]
+                same[2] += 1
+            for n in notes:
+                if not n[1] and n[2] >= 2 and n[0] - now <= ahead:
+                    n[1] = True
+                    if n[0] - now > -0.12:
+                        out.append(lane)
+            self.notes[lane] = [n for n in notes if now - n[0] < 1]
+        return out
 
 
-def note_tracks(blobs, times, sign, slow=0.12, fast=2.6):
-    """Links blobs that move at a steady speed. Works on seconds, not frames, because pictures of a real screen
-    never arrive evenly: there are gaps whenever the PC or the macro was busy."""
-    open_, done = [], []
-    for i in sorted({b[0] for b in blobs}):
-        now, new = times[i], [b for b in blobs if b[0] == i]
-        taken = set()
-        for tr in sorted(open_, key=len, reverse=True):          # long tracks know their speed, so they choose first
-            last = tr[-1]
-            gap = now - times[last[0]]
-            if gap > 0.5:
-                open_ = [t for t in open_ if t is not tr]
-                done.append(tr)
-                continue
-            pace = (last[2] - tr[0][2]) / (times[last[0]] - times[tr[0][0]]) if len(tr) > 1 else None
-            best = None
-            for k, b in enumerate(new):
-                if k in taken or abs(b[1] - last[1]) > 0.012:
-                    continue
-                step = (b[2] - last[2]) * sign
-                if not slow * gap <= step <= fast * gap:
-                    continue
-                off = step if pace is None else abs(b[2] - last[2] - pace * gap)
-                if (pace is None or off < 0.012 + 0.1 * abs(pace) * gap) and (best is None or off < best[0]):
-                    best = (off, k)
-            if best:
-                taken.add(best[1])
-                tr.append(new[best[1]])
-        open_ = open_ + [[b] for k, b in enumerate(new) if k not in taken]
-    return done + open_
-
-
-def learn_lanes(frames, times):
-    """Works out the whole game from a few seconds of pictures, or returns None if there isn't one."""
-    blobs, usual = moving_blobs(frames)
-    found = []
-    for colour, group in _by_colour(blobs):
-        small = [b for b in group if 0.012 < b[3] < 0.2 and b[4] < 0.2]
-        for sign in (1, -1):
-            for tr in note_tracks(small, times, sign):
-                if len(tr) < 5 or abs(tr[-1][2] - tr[0][2]) < 0.15:
-                    continue
-                t, y = np.array([times[b[0]] for b in tr]), np.array([b[2] for b in tr])
-                speed, start = np.polyfit(t, y, 1)
-                if np.abs(speed * t + start - y).max() < 0.02:
-                    found.append((np.median([b[1] for b in tr]), np.median([b[3] for b in tr]), speed, y, colour, np.median([b[4] for b in tr])))
-    if len(found) < 5:
+def find_rings(image, aspect):
+    """Looks for the four rings on a picture of the whole window. aspect: window width / height."""
+    step = max(1, image.shape[1] // 640)
+    small = image[::step, ::step]
+    h, w = small.shape[:2]
+    masks, xs, sizes = [], [], []
+    for colour in COLOURS:
+        mask = match(small, colour, 34)
+        spans = [r for r in runs(mask.sum(axis=0) >= 2, 2) if 0.025 < (r[1] - r[0]) / w < 0.12]
+        if not spans:
+            return None
+        s, e = max(spans, key=lambda r: mask[:, r[0]:r[1]].sum())
+        masks.append(mask); xs.append((s + e) / 2 / w); sizes.append((e - s) / w)
+    gaps, radius = np.diff(xs), float(np.median(sizes)) / 2
+    if gaps.min() <= 2 * radius or np.ptp(gaps) > gaps.mean() * 0.12 or np.ptp(sizes) > 0.35 * radius * 2:
         return None
-    speeds = np.array([f[2] for f in found])
-    down = np.median(speeds) > 0
-    speed = float(np.median(np.abs(speeds)))
-    found = [f for f in found if (f[2] > 0) == down and abs(abs(f[2]) - speed) < speed * 0.15]
-    xs = []
-    for x in sorted(f[0] for f in found):
-        if xs and x - xs[-1][-1] < 0.02:
-            xs[-1].append(x)
-        else:
-            xs.append([x])
-    xs = [float(np.median(g)) for g in xs]
-    if len(xs) == 3:                       # one lane may have had no notes yet: the gaps show which
-        a, b = xs[1] - xs[0], xs[2] - xs[1]
-        if abs(a - 2 * b) < 0.25 * b:
-            xs.insert(1, xs[0] + a / 2)
-        elif abs(b - 2 * a) < 0.25 * a:
-            xs.insert(2, xs[1] + b / 2)
-    if len(xs) != 4 or np.ptp(np.diff(xs)) > np.mean(np.diff(xs)) * 0.25:
+    ys = np.arange(h)[:, None]
+    tall = radius * aspect
+    least, hollow = np.ones(h), np.ones(h)
+    for mask, x in zip(masks, xs):
+        px = np.clip(((x + np.sin(AROUND) * radius * RING) * w), 0, w - 1).astype(int)
+        py = ys + np.round(np.cos(AROUND) * tall * RING * h).astype(int)
+        good = (py >= 0) & (py < h)
+        near = np.zeros((h, len(AROUND)), bool)
+        for dx in (-1, 0, 1):
+            near |= mask[np.clip(py, 0, h - 1), np.clip(px + dx, 0, w - 1)] & good
+        least = np.minimum(least, near.mean(axis=1))
+    y = int(least.argmax())
+    if least[y] < 0.62:
         return None
-    width = float(np.median([f[1] for f in found]))
-    colours = []
-    for f in found:
-        if all(np.abs(f[4] - c).max() > 24 for c in colours):
-            colours.append(f[4])
-
-    # The line: four fixed marks, one per lane and all alike, near where the notes end.
-    H, W = usual.shape[:2]
-    gap = (xs[1] - xs[0]) / 2
-    at = lambda x: usual[:, max(0, int((x - width * 0.2) * W)):int((x + width * 0.2) * W) + 1].mean(axis=1)
-    contrast = np.min([np.abs(at(x) - at(x + gap)).max(axis=1) for x in xs], axis=0)
-    ends = [f[3][-1] for f in found]
-    end = float(np.percentile(ends, 85 if down else 15))       # notes that were cut off by the clip end earlier
-    marks = [(a, b) for a, b in runs(contrast > 24, 2) if (b - a) / H < 0.2]
-    near = [m for m in marks if abs((m[0] + m[1]) / 2 / H - end) < 0.13]
-    if near:
-        a, b = min(near, key=lambda m: abs((m[0] + m[1]) / 2 / H - end))
-        tall = float(np.median([f[5] for f in found]))
-        middle = (a + b) / 2 / H
-        line = middle + tall / 2 if down else middle - tall / 2        # fronts line up with the mark's far side
-    else:
-        line = end
-    if not down:                           # blobs report their lowest edge; going up, the front is the top
-        tall = float(np.median([f[5] for f in found]))
-        line = line if near else end - tall
-    return Lanes(xs, width, speed, line, colours, down)
+    rows = np.flatnonzero(least >= least[y] - 0.02)
+    rows = rows[np.abs(rows - y) <= 2]
+    return Rings(xs, radius, float(rows.mean() + 0.5) / h, aspect)

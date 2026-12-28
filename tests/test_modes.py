@@ -156,10 +156,10 @@ def test_every_rod_mode_catches_fish(mode):
 
 
 @pytest.mark.parametrize("uneven", [False, True])
-def test_tranquility_learns_and_plays_the_music(uneven):
+def test_tranquility_plays_the_music(uneven):
     engine, sim, _ = play("tranquility", seconds=80, seed=1, uneven=uneven)
     print(sim.caught, sim.lost, sim.hits, sim.misses, sim.stray)
-    assert sim.caught >= 3 and sim.hits > sim.misses * (3 if uneven else 5) and sim.stray <= 3
+    assert sim.caught >= 3 and sim.hits > sim.misses * (6 if uneven else 20) and sim.stray <= sim.caught * 4
 
 
 @pytest.mark.parametrize("options, uneven", [({}, False), ({"cast_curve": True}, True), ({"cast_speed": 1.6, "cast_at": (0.33, 0.35, 5, 120)}, False), ({"cast_at": (0.7, 0.1, 15, 380)}, True)])

@@ -117,7 +117,7 @@ def test_upgrade_replaces_only_old_defaults(tmp_path):
     (tmp_path / "settings.json").write_text(json.dumps({"version": 1, "keybinds": {"start": "F6", "pause": "F7", "stop": "F8", "capture": "F9"},
         "modes": {"normal": {"values": {"bar": "#FFFFFF", "tolerance": 12, "cast_hold": 530, "reel": [.303, .835, .703, .878]}}, "pinions_aria": {"values": {"tolerance": 30}}}}))
     c = Config(load_modes(), tmp_path); v = c.values("normal")
-    assert c.notice is None and c.data["keybinds"]["capture"] == "F4" and c.data["version"] == 2
+    assert c.notice is None and c.data["keybinds"]["capture"] == "F4" and c.data["version"] == 3
     assert v["bar"] == "#F1F1F1" and v["tolerance"] == 20 and v["cast_hold"] == 530 and v["reel"][0] == .303
     assert c.values("pinions_aria")["tolerance"] == 30
 
@@ -141,11 +141,11 @@ def test_blocked_click_is_reported_and_logged(tmp_path):
     text = (tmp_path / "activity.log").read_text("utf-8"); assert "running: Casting" in text and "blocking" in text
 
 
-def test_lullaby_needs_colours_but_halibut_does_not(tmp_path):
+def test_aria_needs_colours_but_halibut_does_not(tmp_path):
     class Open:
         def available(self): return False
-    a = App(tmp_path, Open()); a.set_mode("lullaby"); a.set_value("lullaby", "auto_find", False)
-    with pytest.raises(MacroError, match="pendulum and lit section"): a.start()
+    a = App(tmp_path, Open()); a.set_mode("pinions_aria"); a.set_value("pinions_aria", "auto_find", False)
+    with pytest.raises(MacroError, match="note"): a.start()
     a.set_mode("halibut_harpoon")
     with pytest.raises(MacroError, match="Roblox isn't open"): a.start()
 
@@ -290,3 +290,20 @@ def test_only_the_round_button_is_a_shake_prompt():
         sim.state = "shake"; sim._prompt()
         x, y, _ = find_button(sim.grab([0.02, 0.06, 0.98, 0.9]), 720)
         assert abs(0.02 + x * 0.96 - sim.prompt[0]) < 0.01 and abs(0.06 + y * 0.84 - sim.prompt[1]) < 0.02
+
+
+def test_casting_settings_count_for_every_mode(tmp_path):
+    """A setup that worked in Normal used to be missing in Lullaby, so nothing but Normal got a bite."""
+    c = Config(load_modes(), tmp_path)
+    c.set_mode_value("normal", "shake_method", "navigation"); c.set_mode_value("normal", "bite_timeout", 9)
+    assert all(c.values(m)["shake_method"] == "navigation" for m in c.modes) and c.values("lullaby")["bite_timeout"] == 30
+    # Settings from before this change: taken over once.
+    import json as j
+    old = j.loads((tmp_path / "settings.json").read_text("utf-8")); old["version"] = 2
+    for m, slot in old["modes"].items():
+        slot["values"]["shake_method"] = "navigation" if m == "normal" else "click"
+    (tmp_path / "settings.json").write_text(j.dumps(old), "utf-8")
+    c = Config(load_modes(), tmp_path)
+    assert c.data["version"] == 3 and c.values("lullaby")["shake_method"] == "navigation"
+    c.set_mode_value("lullaby", "shake_method", "click")
+    assert Config(load_modes(), tmp_path).values("normal")["shake_method"] == "click"

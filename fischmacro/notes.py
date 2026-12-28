@@ -61,7 +61,7 @@ class NoteTracker:
         return sorted(moving, key=lambda n: self.eta(n, now))
 
 
-def plan(fish, bar_pos, width, notes, *, margin, cross_time, lead, priority, resonance):
+def plan(fish, bar_pos, width, notes, *, margin, cross_time, lead, priority, resonance, far=9):
     """Return (target, note_we_are_going_for).
 
     notes: [(x, eta)] soonest first. margin: fraction of the bar kept as safety at each edge.
@@ -76,7 +76,7 @@ def plan(fish, bar_pos, width, notes, *, margin, cross_time, lead, priority, res
         # Closest spot to the fish that still catches this note.
         spot = min(max(fish, x - reach), x + reach)
         keeps_fish = abs(spot - fish) <= reach
-        if not keeps_fish and priority == "fish":
+        if not keeps_fish and (priority == "fish" or abs(spot - fish) - reach > far):
             continue
         travel = sqrt(abs(spot - bar_pos)) * cross_time     # the bar speeds up, then brakes
         if eta <= travel + lead:

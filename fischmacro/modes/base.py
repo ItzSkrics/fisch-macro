@@ -18,7 +18,7 @@ def fishing_settings(**defaults):
           "number", 900, "Casting", 0, 5000, 50, "ms"),
         S("recast_delay", "Wait before next cast", "Pause after a reel ends. Raise this if casts start while the catch message is still showing.",
           "number", 1500, "Casting", 0, 10000, 100, "ms"),
-        S("shake_method", "Shake method", "Click finds the round SHAKE button and clicks only that. Navigation presses Enter every 20 ms instead, and needs Roblox UI navigation on (press \\ in game).",
+        S("shake_method", "Shake method", "Click finds the round SHAKE button and clicks only that. Navigation presses Enter every 20 ms instead, and needs Roblox UI navigation on (press \\ in game). Counts for every mode.",
           "choice", "click", "Shaking", options=(("click", "Click the prompt"), ("navigation", "Press Enter"))),
         S("shake_interval", "Shake interval", "How often it looks for the SHAKE button to click.",
           "number", 120, "Shaking", 20, 1000, 10, "ms", when=("shake_method", "click")),
@@ -71,6 +71,7 @@ class Reeler:
         """The part of the window to screenshot each frame."""
         return self.settings()["reel"]
 
+    progress = None                # how far the catch is, 0 to 1, once it could be read
     look = None                    # learned at the start of each reel, see skins.py
     track = None                   # the latest picture of the track alone
 

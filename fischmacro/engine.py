@@ -32,7 +32,6 @@ class Context:
         self.blind = 0
         self.look = None                   # how the reel bar looked last time, see skins.py
         self.skin_told = None
-        self.lanes = None                  # the music game, once it has been worked out
         self.memory = engine.memory
         self.buttons = 0                   # SHAKE buttons recognised this run
         self.guessing = 0                  # 1: guessing worked without them, -1: it didn't

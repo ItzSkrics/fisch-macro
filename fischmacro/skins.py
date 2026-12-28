@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .shapes import learn_shape
 from .vision import Reel, runs
 
 TRACK, BAR, FISH, OTHER = 0, 1, 2, 3
@@ -354,6 +355,9 @@ def _mirror_edges(column):
 
 def learn_look(strips):
     """The look of a reel in its locked start, plain or decorated. None when these pictures don't show one."""
+    shape = learn_shape(strips)
+    if shape is not None:
+        return shape
     look = learn_colours(strips)
     if look is not None and look.plain:
         return look

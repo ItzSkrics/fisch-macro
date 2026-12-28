@@ -11,8 +11,9 @@ from .explain import ABOUT
 from .engine import Engine, Memory, RealClock
 from .fishing import MacroError
 from .harpoons import find_marks
-from .locate import SEARCH, locate
-from .metronome import read_metronome
+from .fishing import STANDARD_BAR, STANDARD_FISH
+from .locate import SEARCH, Layout, locate
+from .shapes import locate_mirrored
 from .modes import load_modes
 from .png import png
 from .recorder import Recorder
@@ -348,6 +349,10 @@ class App:
         crop = lambda b: image[round(b[1] * h):round(b[3] * h), round(b[0] * w):round(b[2] * w)]
         if self.config.values(mode)["auto_find"]:
             layout = locate(crop(SEARCH))
+            for box in [] if layout else locate_mirrored(crop(SEARCH), SEARCH):      # something bright behind it
+                if find_reel(crop(box), STANDARD_FISH, (STANDARD_BAR,), 20).visible:
+                    layout = Layout(box, None, None)
+                    break
             if layout:
                 self.config.learn("shared", layout.values())
         s = self.config.effective(mode)
@@ -359,7 +364,4 @@ class App:
                             for b in find_notes(crop(s["notes_area"]), (rgb(s["note"]), rgb(s["note_alt"])), s["tolerance"])][:20]
         if s.get("mark"):
             out["marks"] = find_marks(crop(s["marks_area"]), [rgb(s["mark"])], s["tolerance"])[:40]
-        if s.get("pendulum") and s.get("section"):
-            x, lit = read_metronome(crop(s["metronome_area"]), rgb(s["pendulum"]), rgb(s["section"]), s["tolerance"])
-            out["metronome"] = {"x": x, "sections": lit[:12]}
         return out

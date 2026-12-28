@@ -36,10 +36,6 @@ export function calibratePage(app) {
     if (found.fish != null) { const [x, t] = at("reel", found.fish, 0), [, b] = at("reel", 0, 1); c.beginPath(); c.moveTo(x, t - 12 * px); c.lineTo(x, b + 12 * px); c.stroke(); }
     if (found.shake) { const [x, y] = at("shake", ...found.shake); c.beginPath(); c.arc(x, y, 26 * px, 0, 7); c.stroke(); }
     for (const x of found.marks || []) { const [l, t] = at("marks_area", x, 0), [, b] = at("marks_area", x, 1); c.beginPath(); c.moveTo(l, t); c.lineTo(l, b); c.stroke(); }
-    if (found.metronome) {
-      for (const [a, z] of found.metronome.sections) { const [l, t] = at("metronome_area", a, 0), [r, b] = at("metronome_area", z, 1); c.strokeRect(l, t, r - l, b - t); }
-      if (found.metronome.x != null) { const [l, t] = at("metronome_area", found.metronome.x, 0), [, b] = at("metronome_area", 0, 1); c.beginPath(); c.moveTo(l, t - 14 * px); c.lineTo(l, b + 14 * px); c.stroke(); }
-    }
     for (const n of found.notes || []) { const [x, y] = at("notes_area", n.x, n.y); c.beginPath(); c.arc(x, y, 16 * px, 0, 7); c.stroke(); }
   }
 
@@ -84,8 +80,7 @@ export function calibratePage(app) {
       })),
       found && el("section", { class: "panel pad" }, el("h2", {}, "Detection check"), el("ul", { class: "results", style: "margin-top:9px" },
         [["Fish marker", found.fish != null], ["Your bar", !!found.bar], ...(found.fish != null && found.bar ? [] : [["Shake prompt", !!found.shake]]), ...(found.notes ? [[`Notes: ${found.notes.length}`, found.notes.length > 0]] : []),
-          ...(found.marks ? [[`Exclamation marks: ${found.marks.length}`, found.marks.length > 0]] : []),
-          ...(found.metronome ? [["Pendulum", found.metronome.x != null], [`Lit sections: ${found.metronome.sections.length}`, found.metronome.sections.length > 0]] : [])]
+          ...(found.marks ? [[`Exclamation marks: ${found.marks.length}`, found.marks.length > 0]] : [])]
           .map(([name, ok]) => el("li", { class: ok ? "good" : "miss" }, ico(ok ? "check" : "close"), el("span", {}, `${name}${ok ? "" : " not in this picture"}`)))),
         el("p", { class: "faint", style: "margin-top:9px" }, "The reel bar and the shake prompt never show at the same time, so check them with separate pictures.")),
     ].filter(Boolean));

@@ -57,6 +57,10 @@ COLOURS = ("accent", "base", "water", "bar")
 MOST_FISH, MOST_PICTURES, MOST_SWIMMERS = 14, 60, 40
 
 
+# Casting and shaking work the same with every rod, so these count for all modes at once.
+EVERYWHERE = ("cast_hold", "cast_settle", "recast_delay", "shake_method", "shake_interval", "max_failed", "requip", "rod_slot")
+
+
 def clean_look(look, pictures):
     """How the app looks: colours that replace the usual ones, and the fish in the water."""
     if not isinstance(look, dict):
@@ -87,7 +91,7 @@ class Config:
 
     # --- loading and saving ------------------------------------------------------------
     def _fresh(self):
-        return {"version": 2, "active_mode": next(iter(self.modes)),
+        return {"version": 3, "active_mode": next(iter(self.modes)),
                 "app": {s.key: s.default for s in APP_SETTINGS},
                 "keybinds": {k["key"]: k["default"] for k in KEYBINDS},
                 "learned": {}, "totals": {"caught": 0, "lost": 0},
@@ -175,9 +179,22 @@ class Config:
                 data["learned"][key] = kept
         if saved.get("active_mode") in self.modes:
             data["active_mode"] = saved["active_mode"]
+        if saved.get("version", 1) < 3:
+            self._share(data)
         if skipped:
             self.notice = "Some saved values weren't valid and were reset: " + ", ".join(sorted(set(skipped))) + "."
         return data
+
+    def _share(self, data):
+        """Until version 3 each mode had casting settings of its own, so a working setup in one didn't help the others."""
+        order = [data["active_mode"], *self.modes]
+        for key in EVERYWHERE:
+            usual = {m: self.modes[m].defaults().get(key) for m in self.modes}
+            changed = next((data["modes"][m]["values"][key] for m in order if data["modes"][m]["values"].get(key) != usual[m]), None)
+            if changed is not None:
+                for m in self.modes:
+                    if data["modes"][m]["values"].get(key) == usual[m]:
+                        data["modes"][m]["values"][key] = changed
 
     @staticmethod
     def _upgrade_from_1(saved):
@@ -310,7 +327,11 @@ class Config:
             definition = self.modes[mode_id].definitions().get(key)
             if not definition:
                 raise InvalidValue("That setting doesn't exist.")
-            self._replace(mode_id, {**slot["values"], key: definition.clean(value)})
+            value = definition.clean(value)
+            for other in self.modes if key in EVERYWHERE else [mode_id]:
+                if key in self.values(other):
+                    self._slot(other)["values"] = {**self.values(other), key: value}
+            self.save()
 
     def set_active(self, mode_id):
         with self.lock:

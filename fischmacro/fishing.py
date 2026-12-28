@@ -8,10 +8,11 @@ from .autotune import AutoController
 from .castmeter import AREA, perfect_hold
 from .control import BarController
 from .prompt import find_button
-from .locate import SEARCH, locate, progress_area, read_progress, reel_from_progress
+from .locate import SEARCH, Layout, locate, progress_area, read_progress, reel_from_progress
 from .schema import rgb
+from .shapes import locate_mirrored
 from .skins import Watch, learn_look
-from .vision import find_shake, static_mask
+from .vision import find_reel, find_shake, static_mask
 
 
 class MacroError(RuntimeError):
@@ -29,7 +30,7 @@ def fish_forever(ctx, mode):
             ctx.check()
             game = {}
             # What looked like a reel a moment ago but wasn't one must not keep the rod from being cast.
-            fresh = bool(mode.appears) or not real or not reel_visible(ctx, mode)
+            fresh = not real or not reel_visible(ctx, mode)
             real = True
             if fresh:
                 cast(ctx, mode)
@@ -47,7 +48,7 @@ def fish_forever(ctx, mode):
                         ctx.sleep(0.6)
                     continue
             failed, after_catch = 0, True
-            if mode.play:
+            if game.get("found"):
                 mode.play(ctx, mode, game["found"])
             else:
                 real = reel(ctx, mode, fresh)
@@ -268,7 +269,7 @@ def _shake(ctx, mode, game, enter):
             if game["found"]:
                 prompts.bite()
                 return True
-        elif reel_visible(ctx, mode, tally, watch):
+        if reel_visible(ctx, mode, tally, watch):
             prompts.bite()
             return True
         s = ctx.settings()
@@ -295,22 +296,39 @@ def find_layout(ctx):
     ctx.searched = ctx.now()
     screen = ctx.grab(SEARCH)
     found = locate(screen)
-    if found is None:                      # a decorated skin: the progress bar tells where the track is
-        found = reel_from_progress(screen)
-        strips = []
-        for _ in range(3 if found else 0):
-            strips.append(ctx.grab(found.reel).copy())
-            ctx.sleep(0.03)
-        look = learn_look(strips) if strips else None
-        if look is None:
+    if found is None:                      # another skin, or something bright behind it: go by shape and progress bar
+        for place in [Layout(box, None, None) for box in locate_mirrored(screen, SEARCH)] + [reel_from_progress(screen)]:
+            if place and _is_reel(ctx, place):
+                found = place
+                break
+        if found is None:
             return None
-        ctx.look = look
     first = not ctx.found
     ctx.found = ctx.backend.size()
     ctx.learn("shared", found.values())
     if first:
         ctx.log("success", "Found your reel bar automatically.")
     return found
+
+
+def _is_reel(ctx, place):
+    """Looks closely at a place where a reel may be."""
+    strips = []
+    for _ in range(3):
+        strips.append(ctx.grab(place.reel).copy())
+        ctx.sleep(0.03)
+    look = learn_look(strips)
+    if look is not None:
+        ctx.look = look
+        return True
+    # Not at its start any more. The game's own look, or the skin of the last reel, can still be recognised.
+    seen = [find_reel(q, STANDARD_FISH, [STANDARD_BAR], 20) for q in strips]
+    if ctx.look is not None:
+        seen = seen if all(q.visible and q.sure for q in seen) else [ctx.look.read(q) for q in strips]
+    return all(q.visible and q.sure for q in seen)
+
+
+STANDARD_FISH, STANDARD_BAR = (67, 75, 91), (241, 241, 241)
 
 
 class Frozen:
@@ -403,7 +421,7 @@ def reel(ctx, mode, fresh=True):
             width, height = ctx.backend.size()
             value = read_progress(ctx.grab(progress_area(s["reel"], width / height)))
             if value is not None and seen.visible:
-                progress = value
+                progress = reeler.progress = value
         ctx.sleep(0.004)
     ctx.mouse(False)
     ctx.live(None)

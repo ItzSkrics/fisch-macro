@@ -1,5 +1,12 @@
 # What's new
 
+## 1.10.0
+- Lullaby reads the real, round metronome and clicks on the lit parts.
+- Pinion's Aria finds its light, pastel reel bar.
+- Tranquility finds the four rings and plays the notes that fall on them.
+- The reel is found and read by its shape. White players, snow or fog behind it no longer make it lose the fish.
+- Casting and shaking settings, such as Press Enter, count for every mode. What worked in Normal is taken over once.
+
 ## 1.9.0
 - The app updates itself from GitHub when you start it. Turn it off under App, Update by itself.
 

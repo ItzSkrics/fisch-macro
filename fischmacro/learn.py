@@ -1,7 +1,7 @@
-"""Learns what notes, harpoon marks and the metronome look like, from how they move during a reel.
+"""Learns what notes, harpoon marks and other extras look like, from how they move during a reel.
 
 Scenery is taken out by comparing every frame with the usual look of each pixel. What remains is grouped
-into blobs, and the blobs' movement decides: notes fall, marks pop up and stay, a pendulum swings.
+into blobs, and the blobs' movement decides: notes fall, marks pop up and stay.
 """
 from __future__ import annotations
 import threading
@@ -132,40 +132,6 @@ def learn_items(frames, times):
             good.append((len(falls) * 2 + len(pops), colour))
     good.sort(key=lambda g: -g[0])
     return dict(zip(("item", "item_alt"), (_hex(g[1]) for g in good[:2])))
-
-
-def learn_metronome(frames, times):
-    """One narrow thing sweeping from side to side at one height; the sections are the bright blocks behind it."""
-    blobs, usual = moving_blobs(frames)
-    found = None
-    for colour, group in _by_colour(blobs):
-        narrow = [b for b in group if b[3] < 0.08]
-        for tr in _tracks(narrow, times, 0.2, (-0.08, 0.08)):
-            x = np.array([b[1] for b in tr])
-            if len(tr) < 0.35 * len(frames) or np.ptp(x) < 0.3:
-                continue
-            turns = np.count_nonzero(np.diff(np.sign(np.diff(x[::2]))))
-            if turns >= 1 and (found is None or len(tr) > found[0]):
-                found = (len(tr), colour, np.median([b[2] - b[4] for b in tr]), np.median([b[2] for b in tr]))
-    if not found:
-        return {}
-    H, W = usual.shape[:2]
-    band = usual[int(found[2] * H):max(int(found[2] * H) + 3, int(found[3] * H))]
-    options = []
-    seen = set()
-    for c in band.reshape(-1, 3)[::3]:
-        key = tuple((c // 24).tolist())
-        if key in seen or c.max() < 110:
-            continue
-        seen.add(key)
-        same = np.abs(band - c).max(axis=2) <= 16
-        blocks = [r for r in runs(same.sum(axis=0) >= max(2, band.shape[0] * 0.2), 2) if 0.02 <= (r[1] - r[0]) / W <= 0.3]
-        if 1 <= len(blocks) <= 9:
-            solid = np.mean([same[:, a:b].any(axis=0).mean() for a, b in blocks])
-            options.append((float(c.max()) + float(c.max() - c.min()) + 40 * solid, c))
-    if not options:
-        return {}
-    return {"pendulum": _hex(found[1]), "section": _hex(max(options, key=lambda o: o[0])[1])}
 
 
 class Watcher:
